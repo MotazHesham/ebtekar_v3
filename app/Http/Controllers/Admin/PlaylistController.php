@@ -23,6 +23,7 @@ use App\Models\Zone;
 use App\Models\PlaylistHistory;
 use App\Models\WorkflowOperation;
 use App\Support\Collection;
+use App\Services\EgyptExpressService;
 use App\Support\OneTimePrint;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -772,11 +773,10 @@ class PlaylistController extends Controller
         $airwayBill = EgyptExpressAirwayBill::where('model_type', $modelClass)
             ->where('model_id', $model->id)
             ->where('is_successful', true)
-            ->whereNotNull('airwaybillpdf')
             ->latest()
             ->first();
 
-        if (!$airwayBill || !$airwayBill->airwaybillpdf) {
+        if (!$airwayBill) {
             return response()->json([
                 'success' => false,
                 'message' => 'Airway bill PDF not found for this order'
@@ -785,11 +785,16 @@ class PlaylistController extends Controller
 
         $pdfPath = $airwayBill->airwaybillpdf;
 
-        // Check if file exists
-        if (!file_exists($pdfPath)) {
+        if (!$pdfPath || !is_file($pdfPath)) {
+            $pdfPath = $airwayBill->airway_bill_number
+                ? app(EgyptExpressService::class)->restoreAirwayBillPdf($airwayBill)
+                : null;
+        }
+
+        if (!$pdfPath) {
             return response()->json([
                 'success' => false,
-                'message' => 'PDF file not found on server'
+                'message' => 'Airway bill PDF is unavailable'
             ], 404);
         }
 

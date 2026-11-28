@@ -27,6 +27,7 @@ use App\Models\ReceiptSocialProduct;
 use App\Models\ReceiptSocialProductPivot;
 use App\Models\ReceiptSocialBoxDetail;
 use App\Models\Social;
+use App\Services\EgyptExpressService;
 use App\Support\OneTimePrint;
 use App\Models\Season;
 use App\Models\User;
@@ -1539,11 +1540,10 @@ class ReceiptSocialController extends Controller
         $airwayBill = EgyptExpressAirwayBill::where('model_type', ReceiptSocial::class)
             ->where('model_id', $receipt->id)
             ->where('is_successful', true)
-            ->whereNotNull('airwaybillpdf')
             ->latest()
             ->first();
 
-        if (!$airwayBill || !$airwayBill->airwaybillpdf) {
+        if (!$airwayBill) {
             return response()->json([
                 'success' => false,
                 'message' => 'Airway bill PDF not found for this receipt'
@@ -1552,11 +1552,16 @@ class ReceiptSocialController extends Controller
 
         $pdfPath = $airwayBill->airwaybillpdf;
 
-        // Check if file exists
-        if (!file_exists($pdfPath)) {
+        if (!$pdfPath || !is_file($pdfPath)) {
+            $pdfPath = $airwayBill->airway_bill_number
+                ? app(EgyptExpressService::class)->restoreAirwayBillPdf($airwayBill)
+                : null;
+        }
+
+        if (!$pdfPath) {
             return response()->json([
                 'success' => false,
-                'message' => 'PDF file not found on server'
+                'message' => 'Airway bill PDF is unavailable'
             ], 404);
         }
 

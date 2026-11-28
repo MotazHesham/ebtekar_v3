@@ -265,6 +265,32 @@ class EgyptExpressService
     }
 
 
+    public function restoreAirwayBillPdf(EgyptExpressAirwayBill $airwayBill): ?string
+    {
+        $airwayBillNumber = $airwayBill->airway_bill_number;
+        $response = $this->getAirwayBillPDFFormat($airwayBillNumber);
+        $encodedPdf = $response['pdf_base64'] ?? null;
+        if (!$response['success'] || !is_string($encodedPdf)) {
+            return null;
+        }
+
+        $pdf = base64_decode($encodedPdf, true);
+        if ($pdf === false || !str_starts_with($pdf, '%PDF-')) {
+            return null;
+        }
+
+        $disk = Storage::disk('local');
+        $relativePath = 'airwaybills/shipment-' . $airwayBillNumber . '.pdf';
+        if (!$disk->put($relativePath, $pdf)) {
+            return null;
+        }
+
+        $path = $disk->path($relativePath);
+        $airwayBill->update(['airwaybillpdf' => $path]);
+
+        return $path;
+    }
+
     /**
      * Get airway bill PDF format
      *
@@ -291,7 +317,6 @@ class EgyptExpressService
             $logger->debug('egyptexpress:', [
                 'action' => 'GetAirwayBillPDFFormat',
                 'airway_bill_number' => $airwayBillNumber,
-                'payload' => $payload,
             ]);
 
             $response = Http::timeout(30)
