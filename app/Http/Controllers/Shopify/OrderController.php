@@ -42,6 +42,17 @@ class OrderController extends Controller
                 return response()->json(['error' => 'Shopify Integration is not enabled'], 422);
             }
 
+            $orderNumber = $request->input('order_number');
+            if ($request->filled('order_number') && ReceiptSocial::where('website_setting_id', $site_settings->id)
+                ->where('shopify_order_num', $orderNumber)
+                ->exists()) {
+                $logger->info('Shopify webhook skipped because the order number already exists', [
+                    'shopify_order_num' => $orderNumber,
+                    'website_setting_id' => $site_settings->id,
+                ]);
+                return response()->json(null, 200);
+            }
+
             // Dispatch the job to process the order asynchronously
             ProcessShopifyOrderJob::dispatch($request->toArray(), $site_settings);
 
