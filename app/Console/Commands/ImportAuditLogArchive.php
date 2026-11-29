@@ -20,14 +20,22 @@ class ImportAuditLogArchive extends Command
 
     public function handle(): int
     {
-        $path = $this->argument('path');
+        $path = $this->resolvePath($this->argument('path'));
         $dryRun = (bool) $this->option('dry-run');
 
-        if (! is_file($path) || ! is_readable($path)) {
-            $this->error("File not found or not readable: {$path}");
+        if ($path === null) {
+            $this->error('File not found or not readable: ' . $this->argument('path'));
+            $this->line('Tried:');
+            foreach ($this->candidatePaths($this->argument('path')) as $candidate) {
+                $this->line('  - ' . $candidate);
+            }
+            $this->line('Place the dump under storage/app/ then run:');
+            $this->line('  php artisan audit-logs:import-archive storage/app/ebtekars_new_log.sql');
 
             return self::FAILURE;
         }
+
+        $this->info("Using file: {$path}");
 
         if (! Schema::hasTable('audit_logs_archive')) {
             $this->error('Table audit_logs_archive does not exist. Run migrations first.');
@@ -234,5 +242,38 @@ class ImportAuditLogArchive extends Command
             });
 
         return $moved;
+    }
+
+    private function resolvePath(string $path): ?string
+    {
+        foreach ($this->candidatePaths($path) as $candidate) {
+            if (is_file($candidate) && is_readable($candidate)) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function candidatePaths(string $path): array
+    {
+        $candidates = [$path];
+
+        if (! $this->isAbsolutePath($path)) {
+            $candidates[] = base_path($path);
+            $candidates[] = storage_path('app/' . ltrim($path, '/\\'));
+            $candidates[] = storage_path('app/' . basename($path));
+        }
+
+        return array_values(array_unique($candidates));
+    }
+
+    private function isAbsolutePath(string $path): bool
+    {
+        return str_starts_with($path, '/')
+            || (bool) preg_match('/^[A-Za-z]:[\\\\\\/]/', $path);
     }
 }
