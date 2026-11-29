@@ -481,6 +481,23 @@
             });
         }
 
+        $(document).on('click', '#load-archived-logs-btn', function() {
+            var $btn = $(this);
+            $btn.prop('disabled', true).text('{{ __('cruds.auditLog.loading_archived') }}');
+            $.post('{{ route('admin.receipts_logs') }}', {
+                _token: '{{ csrf_token() }}',
+                model: $btn.data('model'),
+                subject_id: $btn.data('subject-id'),
+                crud_name: $btn.data('crud-name'),
+                archived: 1
+            }, function(data) {
+                $('#archived-logs').html(data);
+                $('#load-archived-logs-wrap').hide();
+            }).fail(function() {
+                $btn.prop('disabled', false).text('{{ __('cruds.auditLog.load_archived') }}');
+            });
+        });
+
         function playlist_users(id, model_type) {
             $.post('{{ route('admin.playlists.playlist_users') }}', {
                 _token: '{{ csrf_token() }}',

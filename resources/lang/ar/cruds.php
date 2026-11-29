@@ -102,11 +102,18 @@ return [
         ],
     ],
     'auditLog' => [
-        'title'          => 'Audit Logs',
-        'title_singular' => 'Audit Log',
-        'fields'         => [
+        'title'            => 'Audit Logs',
+        'title_singular'   => 'Audit Log',
+        'archive_history'  => 'سجل الأرشيف',
+        'load_archived'    => 'تحميل السجلات المؤرشفة',
+        'loading_archived' => 'جاري تحميل السجلات المؤرشفة…',
+        'archived'         => 'مؤرشف',
+        'no_archived_logs' => 'لا توجد سجلات مؤرشفة.',
+        'fields'           => [
             'id'                  => 'ID',
             'id_helper'           => ' ',
+            'original_id'         => 'المعرّف الأصلي',
+            'original_id_helper'  => ' ',
             'description'         => 'Description',
             'description_helper'  => ' ',
             'subject_id'          => 'Subject ID',
@@ -123,6 +130,8 @@ return [
             'created_at_helper'   => ' ',
             'updated_at'          => 'تم التحديث في',
             'updated_at_helper'   => ' ',
+            'archived_at'         => 'تاريخ الأرشفة',
+            'archived_at_helper'  => ' ',
         ],
     ],
     'egyptexpressAirwayBill' => [

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
+use App\Models\AuditLogArchive;
 use Gate;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -69,5 +70,66 @@ class AuditLogsController extends Controller
         abort_if(Gate::denies('audit_log_show'), Response::HTTP_FORBIDDEN, '403 Forbidden');
 
         return view('admin.auditLogs.show', compact('auditLog'));
+    }
+
+    public function archiveIndex(Request $request)
+    {
+        abort_if(Gate::denies('audit_log_access'), Response::HTTP_FORBIDDEN, '403 Forbidden');
+
+        if ($request->ajax()) {
+            $query = AuditLogArchive::query()->select(sprintf('%s.*', (new AuditLogArchive)->table));
+            $table = Datatables::of($query);
+
+            $table->addColumn('placeholder', '&nbsp;');
+            $table->addColumn('actions', '&nbsp;');
+
+            $table->editColumn('actions', function ($row) {
+                if (! Gate::allows('audit_log_show')) {
+                    return '';
+                }
+
+                return '<a class="btn btn-xs btn-primary" href="' . route('admin.audit-logs.archiveShow', $row->id) . '">'
+                    . e(__('global.view'))
+                    . '</a>';
+            });
+
+            $table->editColumn('id', function ($row) {
+                return $row->id ? $row->id : '';
+            });
+            $table->editColumn('original_id', function ($row) {
+                return $row->original_id ? $row->original_id : '';
+            });
+            $table->editColumn('description', function ($row) {
+                return $row->description ? $row->description : '';
+            });
+            $table->editColumn('subject_id', function ($row) {
+                return $row->subject_id ? $row->subject_id : '';
+            });
+            $table->editColumn('subject_type', function ($row) {
+                return $row->subject_type ? $row->subject_type : '';
+            });
+            $table->editColumn('user_id', function ($row) {
+                return $row->user_id ? $row->user_id : '';
+            });
+            $table->editColumn('host', function ($row) {
+                return $row->host ? $row->host : '';
+            });
+            $table->editColumn('archived_at', function ($row) {
+                return $row->archived_at ? $row->archived_at : '';
+            });
+
+            $table->rawColumns(['actions', 'placeholder']);
+
+            return $table->make(true);
+        }
+
+        return view('admin.auditLogs.archive');
+    }
+
+    public function archiveShow(AuditLogArchive $auditLogArchive)
+    {
+        abort_if(Gate::denies('audit_log_show'), Response::HTTP_FORBIDDEN, '403 Forbidden');
+
+        return view('admin.auditLogs.show_archive', compact('auditLogArchive'));
     }
 }

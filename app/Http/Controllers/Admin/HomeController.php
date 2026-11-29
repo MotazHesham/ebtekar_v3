@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use LaravelDaily\LaravelCharts\Classes\LaravelChart;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
+use App\Models\AuditLogArchive;
 use App\Models\BannedPhone;
 use App\Models\Category;
 use App\Models\Order;
@@ -360,8 +361,41 @@ class HomeController extends Controller
     public function receipts_logs(Request $request)
     {
         $crud_name = $request->crud_name;
-        $logs = AuditLog::where('subject_type', $request->model)->where('subject_id', $request->subject_id)->orderBy('created_at', 'asc')->get()->reverse();
-        return view('partials.logs', compact('logs', 'crud_name'));
+        $model = $request->model;
+        $subject_id = $request->subject_id;
+        $is_archived = $request->boolean('archived');
+
+        if ($is_archived) {
+            $logs = AuditLogArchive::where('subject_type', $model)
+                ->where('subject_id', $subject_id)
+                ->orderBy('created_at', 'asc')
+                ->get()
+                ->reverse();
+
+            return view('partials.logs', [
+                'logs' => $logs,
+                'crud_name' => $crud_name,
+                'is_archived' => true,
+                'id_prefix' => 'archive-',
+                'model' => $model,
+                'subject_id' => $subject_id,
+            ]);
+        }
+
+        $logs = AuditLog::where('subject_type', $model)
+            ->where('subject_id', $subject_id)
+            ->orderBy('created_at', 'asc')
+            ->get()
+            ->reverse();
+
+        return view('partials.logs', [
+            'logs' => $logs,
+            'crud_name' => $crud_name,
+            'is_archived' => false,
+            'id_prefix' => '',
+            'model' => $model,
+            'subject_id' => $subject_id,
+        ]);
     }
 
     public function search_by_phone(Request $request)

@@ -76,6 +76,8 @@ Route::group(['prefix' => 'admin', 'as' => 'admin.', 'namespace' => 'Admin', 'mi
     Route::resource('users', 'UsersController');
 
     // Audit Logs
+    Route::get('audit-logs/archive', 'AuditLogsController@archiveIndex')->name('audit-logs.archive');
+    Route::get('audit-logs/archive/{auditLogArchive}', 'AuditLogsController@archiveShow')->name('audit-logs.archiveShow');
     Route::resource('audit-logs', 'AuditLogsController', ['except' => ['create', 'store', 'edit', 'update', 'destroy']]);
 
     // EgyptExpress Airway Bills

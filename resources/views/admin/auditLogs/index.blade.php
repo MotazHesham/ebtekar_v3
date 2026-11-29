@@ -2,8 +2,11 @@
 @section('content')
 
 <div class="card">
-    <div class="card-header">
-        {{ __('cruds.auditLog.title_singular') }} {{ __('global.list') }}
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <span>{{ __('cruds.auditLog.title_singular') }} {{ __('global.list') }}</span>
+        <a class="btn btn-sm btn-secondary" href="{{ route('admin.audit-logs.archive') }}">
+            {{ __('cruds.auditLog.archive_history') }}
+        </a>
     </div>
 
     <div class="card-body">

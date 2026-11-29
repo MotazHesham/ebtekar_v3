@@ -90,11 +90,18 @@ return [
         ],
     ],
     'auditLog' => [
-        'title'          => 'Audit Logs',
-        'title_singular' => 'Audit Log',
-        'fields'         => [
+        'title'            => 'Audit Logs',
+        'title_singular'   => 'Audit Log',
+        'archive_history'  => 'Archive History',
+        'load_archived'    => 'Load archived logs',
+        'loading_archived' => 'Loading archived logs…',
+        'archived'         => 'Archived',
+        'no_archived_logs' => 'No archived logs found.',
+        'fields'           => [
             'id'                  => 'ID',
             'id_helper'           => ' ',
+            'original_id'         => 'Original ID',
+            'original_id_helper'  => ' ',
             'description'         => 'Description',
             'description_helper'  => ' ',
             'subject_id'          => 'Subject ID',
@@ -111,6 +118,8 @@ return [
             'created_at_helper'   => ' ',
             'updated_at'          => 'تم التحديث في',
             'updated_at_helper'   => ' ',
+            'archived_at'         => 'Archived At',
+            'archived_at_helper'  => ' ',
         ],
     ],
     'taskManagement' => [
