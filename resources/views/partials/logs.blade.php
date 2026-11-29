@@ -77,9 +77,8 @@
     <div id="archived-logs"></div>
     @if ($model && $subject_id)
         <div class="mt-3 text-center" id="load-archived-logs-wrap">
-            <button type="button" class="btn btn-secondary" id="load-archived-logs-btn"
-                data-model="{{ $model }}" data-subject-id="{{ $subject_id }}"
-                data-crud-name="{{ $crud_name }}">
+            <button type="button" class="btn btn-info" id="load-archived-logs-btn" data-model="{{ $model }}"
+                data-subject-id="{{ $subject_id }}" data-crud-name="{{ $crud_name }}">
                 {{ __('cruds.auditLog.load_archived') }}
             </button>
         </div>
