@@ -17,9 +17,9 @@ class ReceiptSocialObserver
         $receiptSocial->staff_id = Auth::check() ? Auth::id() : null;  
 
         // Get The Cost of the Shipping Country
-        if($receiptSocial->shipping_country_id){
-            $country = Country::findOrFail($receiptSocial->shipping_country_id); 
-            $receiptSocial->shipping_country_cost = $country->cost; 
+        if ($receiptSocial->shipping_country_id && empty($receiptSocial->shopify_id)) {
+            $country = Country::findOrFail($receiptSocial->shipping_country_id);
+            $receiptSocial->shipping_country_cost = $country->cost;
         }
         $receiptSocial->discounted_amount = $receiptSocial->discount_type ? $receiptSocial->calc_discount() : 0;
     }

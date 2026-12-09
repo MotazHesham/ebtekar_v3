@@ -729,7 +729,8 @@ class ReceiptSocialController extends Controller
                 $receipt->is_seasoned = $product_for_season->product_type == 'season' ? 1 : 0;
             }
 
-            if (isset($product_for_season) && $product_for_season->has_shipping_offer) {
+            $isFreeShopifyShipping = !empty($receipt->shopify_id) && (float) $receipt->shipping_country_cost == 0.0;
+            if (!$isFreeShopifyShipping && isset($product_for_season) && $product_for_season->has_shipping_offer) {
                 $zone = Zone::whereHas('countries', function ($q) use ($receipt) {
                     $q->where('country_id', $receipt->shipping_country_id);
                 })->first();

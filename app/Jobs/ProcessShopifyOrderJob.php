@@ -44,7 +44,7 @@ class ProcessShopifyOrderJob implements ShouldQueue
             $shopify_order_num = $this->orderData['order_number'];
             $products = $this->orderData['line_items'];
             $shipping_address = $this->orderData['shipping_address'];
-            $shipping_cost = $this->orderData['current_shipping_price_set']['shop_money']['amount'];
+            $shipping_cost = $this->orderData['current_shipping_price_set']['shop_money']['amount'] ?? 0;
             $total = $this->orderData['current_total_price'];
             $discount = $this->orderData['current_total_discounts'] ?? 0;
 
@@ -62,18 +62,19 @@ class ProcessShopifyOrderJob implements ShouldQueue
                 $receiptSocial->website_setting_id = $this->siteSettings->id;
                 $is_new_order = true;
             }
-            if(isset($this->orderData['landing_site']) 
-                && $this->orderData['landing_site'] != '' 
+            if (
+                isset($this->orderData['landing_site'])
+                && $this->orderData['landing_site'] != ''
                 && $this->orderData['landing_site'] != '/en'
                 && $this->orderData['landing_site'] != '/ar'
                 && $this->orderData['landing_site'] != '/'
-                ) {
+            ) {
                 $receiptSocial->utm_details = $this->orderData['landing_site'] ?? '';
-            } 
-            if($receiptSocial->utm_details){
-                $adHistory = getAdHistoryByUtm('shopify',$receiptSocial->utm_details, date('Y-m-d'));
-            }else{
-                $adAccount = AdsAccount::find(1); 
+            }
+            if ($receiptSocial->utm_details) {
+                $adHistory = getAdHistoryByUtm('shopify', $receiptSocial->utm_details, date('Y-m-d'));
+            } else {
+                $adAccount = AdsAccount::find(1);
                 $adHistory = getAdHistoryForOrganicOrders($adAccount, 'shopify', date('Y-m-d'));
             }
             $receiptSocial->ad_history_id = $adHistory->id ?? null;
@@ -89,7 +90,7 @@ class ProcessShopifyOrderJob implements ShouldQueue
             $receiptSocial->shipping_address = $customer_address;
             $receiptSocial->save();
 
-            if($receiptSocial->ad_history_id){
+            if ($receiptSocial->ad_history_id) {
                 RecalculateAdsAccountHistory::dispatch($receiptSocial->ad_history_id);
             }
 
@@ -100,7 +101,7 @@ class ProcessShopifyOrderJob implements ShouldQueue
                         [
                             'website_setting_id' => $this->siteSettings->id,
                             'name' => $product['name'],
-                            'shopify_id' =>$product['product_id'],
+                            'shopify_id' => $product['product_id'],
                         ],
                         [
                             'shopify_product_id' => (string)$product['product_id'],
@@ -109,7 +110,7 @@ class ProcessShopifyOrderJob implements ShouldQueue
                         ]
                     );
 
-                    if($this->siteSettings->shopify_access_token && $receiptSocialProduct->wasRecentlyCreated){
+                    if ($this->siteSettings->shopify_access_token && $receiptSocialProduct->wasRecentlyCreated) {
                         VairantShopifyMediaJob::dispatch($receiptSocialProduct, $this->siteSettings);
                     }
 
