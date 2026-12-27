@@ -38,6 +38,7 @@ use Modules\Inventory\Exceptions\InventoryException;
 use Modules\Inventory\Services\InventoryLedger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Gate;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\Response;
@@ -45,9 +46,13 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use App\Services\ShiftService;
+use App\Http\Controllers\Admin\Concerns\FiltersReceiptSocialIndex;
+use App\Support\ReceiptSocialIndexCache;
 
 class ReceiptSocialController extends Controller
 {
+    use FiltersReceiptSocialIndex;
+
     protected $shiftService;
 
     public function __construct(ShiftService $shiftService)
@@ -391,184 +396,184 @@ class ReceiptSocialController extends Controller
 
             DB::beginTransaction();
             try {
-            $type = $request->type ?? $receipt_product_pivot->type ?? 'single';
-            $receipt_product_pivot->type = $type;
+                $type = $request->type ?? $receipt_product_pivot->type ?? 'single';
+                $receipt_product_pivot->type = $type;
 
-            if ($type == 'single') {
-                $product = ReceiptSocialProduct::findOrFail($request->product_id);
-                $receipt_product_pivot->receipt_social_product_id = $request->product_id;
-                $receipt_product_pivot->title = $product->name;
-                $receipt_product_pivot->description = $request->description;
-                if (!auth()->user()->is_admin) {
-                    $receipt_product_pivot->price = $product->price;
-                    $receipt_product_pivot->total_cost = ($request->quantity * $product->price);
+                if ($type == 'single') {
+                    $product = ReceiptSocialProduct::findOrFail($request->product_id);
+                    $receipt_product_pivot->receipt_social_product_id = $request->product_id;
+                    $receipt_product_pivot->title = $product->name;
+                    $receipt_product_pivot->description = $request->description;
+                    if (!auth()->user()->is_admin) {
+                        $receipt_product_pivot->price = $product->price;
+                        $receipt_product_pivot->total_cost = ($request->quantity * $product->price);
+                    } else {
+                        $receipt_product_pivot->price = $request->price;
+                        $receipt_product_pivot->total_cost = ($request->quantity * $request->price);
+                    }
+                    $receipt_product_pivot->quantity = $request->quantity;
+                    if ($request->extra_commission != null) {
+                        $receipt_product_pivot->extra_commission = $request->extra_commission;
+                    }
+                    $receipt_product_pivot->commission = ($request->quantity *  $product->commission);
+                    $product_for_season = $product;
+
+                    app(InventoryLedger::class)->clearBoxDetails($receipt_product_pivot);
                 } else {
-                    $receipt_product_pivot->price = $request->price;
-                    $receipt_product_pivot->total_cost = ($request->quantity * $request->price);
+                    // Box type - ONE pivot record, all products go to ReceiptSocialBoxDetail
+                    // Box pivot does NOT reference a single product - it's a container
+                    $receipt_product_pivot->receipt_social_product_id = null;
+                    $receipt_product_pivot->title = $request->box_title ?? 'بوكس';
+                    $receipt_product_pivot->description = $request->description;
+                    $receipt_product_pivot->quantity = $request->quantity ?? 1;
+
+                    // Calculate totals from box details ONLY
+                    $total_box_cost = 0;
+                    $total_box_quantity = 0;
+                    $total_box_commission = 0;
+
+                    if ($request->has('box_products') && is_array($request->box_products)) {
+                        foreach ($request->box_products as $boxProduct) {
+                            if (!empty($boxProduct['product_id']) && !empty($boxProduct['quantity'])) {
+                                $boxProd = ReceiptSocialProduct::findOrFail($boxProduct['product_id']);
+                                $boxQuantity = (int)$boxProduct['quantity'];
+                                // Use box_price if provided, otherwise fall back to regular price
+                                $boxPrice = $boxProduct['price'] ?? ($boxProd->box_price ?? $boxProd->price);
+                                $boxTotal = $boxQuantity * $boxPrice;
+
+                                $total_box_cost += $boxTotal;
+                                $total_box_commission += ($boxQuantity * ($boxProd->commission ?? 0));
+                                $total_box_quantity += $boxQuantity;
+                                if (!isset($product_for_season)) {
+                                    $product_for_season = $boxProd;
+                                }
+                            }
+                        }
+                    }
+
+                    // Set pivot totals based on calculated box details
+                    if (!auth()->user()->is_admin) {
+                        $receipt_product_pivot->price = $total_box_cost > 0 ? $total_box_cost : 0;
+                        $receipt_product_pivot->total_cost =  $total_box_cost;
+                        $receipt_product_pivot->commission =  $total_box_commission;
+                    } else {
+                        // Admin can override price
+                        $receipt_product_pivot->price = $total_box_cost > 0 ? $total_box_cost : 0;
+                        $receipt_product_pivot->total_cost =  $total_box_cost;
+                        $receipt_product_pivot->commission =  $total_box_commission;
+                    }
+
+                    if ($request->extra_commission != null) {
+                        $receipt_product_pivot->extra_commission = $request->extra_commission;
+                    }
+                    $receipt_product_pivot->quantity = $total_box_quantity;
                 }
-                $receipt_product_pivot->quantity = $request->quantity;
-                if ($request->extra_commission != null) {
-                    $receipt_product_pivot->extra_commission = $request->extra_commission;
+
+                // Prepare existing PDFs
+                $existingPdfs = [];
+                if (!empty($receipt_product_pivot->pdf)) {
+                    $existingPdfs = json_decode($receipt_product_pivot->pdf, true) ?: [];
                 }
-                $receipt_product_pivot->commission = ($request->quantity *  $product->commission);
-                $product_for_season = $product;
 
-                app(InventoryLedger::class)->clearBoxDetails($receipt_product_pivot);
-            } else {
-                // Box type - ONE pivot record, all products go to ReceiptSocialBoxDetail
-                // Box pivot does NOT reference a single product - it's a container
-                $receipt_product_pivot->receipt_social_product_id = null;
-                $receipt_product_pivot->title = $request->box_title ?? 'بوكس';
-                $receipt_product_pivot->description = $request->description;
-                $receipt_product_pivot->quantity = $request->quantity ?? 1;
+                // Remove selected PDFs
+                if ($request->has('remove_pdfs')) {
+                    $toRemove = (array) $request->input('remove_pdfs');
+                    $existingPdfs = array_values(array_filter($existingPdfs, function ($pdfPath) use ($toRemove) {
+                        return !in_array($pdfPath, $toRemove);
+                    }));
+                    foreach ($toRemove as $pdfPath) {
+                        if (Storage::exists($pdfPath)) {
+                            Storage::delete($pdfPath);
+                        }
+                    }
+                }
 
-                // Calculate totals from box details ONLY
-                $total_box_cost = 0;
-                $total_box_quantity = 0;
-                $total_box_commission = 0;
+                // Append newly uploaded PDFs
+                if ($request->hasFile('pdf')) {
+                    foreach ($request->file('pdf') as $pdf_raw) {
+                        if ($pdf_raw) {
+                            $existingPdfs[] = $pdf_raw->store('uploads/receipt_social/pdf');
+                        }
+                    }
+                }
 
-                if ($request->has('box_products') && is_array($request->box_products)) {
-                    foreach ($request->box_products as $boxProduct) {
-                        if (!empty($boxProduct['product_id']) && !empty($boxProduct['quantity'])) {
-                            $boxProd = ReceiptSocialProduct::findOrFail($boxProduct['product_id']);
-                            $boxQuantity = (int)$boxProduct['quantity'];
-                            // Use box_price if provided, otherwise fall back to regular price
-                            $boxPrice = $boxProduct['price'] ?? ($boxProd->box_price ?? $boxProd->price);
-                            $boxTotal = $boxQuantity * $boxPrice;
+                // Persist PDFs array (or null if empty)
+                $receipt_product_pivot->pdf = !empty($existingPdfs) ? json_encode($existingPdfs) : null;
 
-                            $total_box_cost += $boxTotal;
-                            $total_box_commission += ($boxQuantity * ($boxProd->commission ?? 0));
-                            $total_box_quantity += $boxQuantity;
-                            if (!isset($product_for_season)) {
-                                $product_for_season = $boxProd;
+                if ($request->has('previous_photos')) {
+                    $photos = $request->previous_photos;
+                } else {
+                    $photos = array();
+                }
+
+                if ($request->has('photos')) {
+                    foreach ($request->photos as $key => $photo) {
+                        if (isset($photo['photo'])) {
+                            $new['photo'] = $photo['photo']->store('uploads/receipt_social/photos');
+                            $new['note'] = $photo['note'];
+                            array_push($photos, $new);
+                        }
+                    }
+                }
+
+                $receipt_product_pivot->photos = json_encode($photos);
+
+                $receipt_product_pivot->save();
+
+                // Update box details if type is box - ALL products go to ReceiptSocialBoxDetail
+                if ($type == 'box') {
+                    $baselines = $receipt_product_pivot->boxDetails()
+                        ->pluck('stock_baseline_qty', 'receipt_social_product_id');
+                    app(InventoryLedger::class)->clearBoxDetails($receipt_product_pivot);
+
+                    // Save new box details - each selected product goes here
+                    if ($request->has('box_products') && is_array($request->box_products)) {
+                        foreach ($request->box_products as $boxProduct) {
+                            if (!empty($boxProduct['product_id']) && !empty($boxProduct['quantity'])) {
+                                $boxProd = ReceiptSocialProduct::findOrFail($boxProduct['product_id']);
+                                $boxQuantity = (int)$boxProduct['quantity'];
+                                // Use box_price if provided, otherwise fall back to regular price
+                                $boxPrice = $boxProduct['price'] ?? ($boxProd->box_price ?? $boxProd->price);
+                                $boxTotal = $boxQuantity * $boxPrice;
+
+                                // Store each product in ReceiptSocialBoxDetail
+                                $boxDetail = new ReceiptSocialBoxDetail();
+                                $boxDetail->receipt_social_product_pivot_id = $receipt_product_pivot->id;
+                                $boxDetail->receipt_social_product_id = $boxProduct['product_id'];
+                                $boxDetail->quantity = $boxQuantity;
+                                $boxDetail->stock_baseline_qty = (int) ($baselines[$boxProduct['product_id']] ?? 0);
+                                $boxDetail->stock_applied_qty = 0;
+                                $boxDetail->price = $boxPrice;
+                                $boxDetail->total_cost = $boxTotal;
+                                $boxDetail->save();
                             }
                         }
                     }
                 }
 
-                // Set pivot totals based on calculated box details
-                if (!auth()->user()->is_admin) {
-                    $receipt_product_pivot->price = $total_box_cost > 0 ? $total_box_cost : 0;
-                    $receipt_product_pivot->total_cost =  $total_box_cost;
-                    $receipt_product_pivot->commission =  $total_box_commission;
-                } else {
-                    // Admin can override price
-                    $receipt_product_pivot->price = $total_box_cost > 0 ? $total_box_cost : 0;
-                    $receipt_product_pivot->total_cost =  $total_box_cost;
-                    $receipt_product_pivot->commission =  $total_box_commission;
+                // calculate the costing of products in receipt
+                $all_receipt_product_pivot = ReceiptSocialProductPivot::where('receipt_social_id', $receipt->id)->get();
+                $sum = 0;
+                $sum2 = 0;
+                $sum3 = 0;
+                foreach ($all_receipt_product_pivot as $row) {
+                    $sum += $row->total_cost;
+                    $sum2 += ($row->commission * $row->quantity);
+                    $sum3 += $row->extra_commission;
                 }
 
-                if ($request->extra_commission != null) {
-                    $receipt_product_pivot->extra_commission = $request->extra_commission;
+                // update the main receipt with new costing after calculation of its products
+                $receipt->total_cost = $sum;
+                $receipt->commission = $sum2;
+                $receipt->extra_commission = $sum3;
+                if (!$receipt->is_seasoned && isset($product_for_season)) {
+                    $receipt->is_seasoned = $product_for_season->product_type == 'season' ? 1 : 0;
                 }
-                $receipt_product_pivot->quantity = $total_box_quantity;
-            }
+                $receipt->save();
 
-            // Prepare existing PDFs
-            $existingPdfs = [];
-            if (!empty($receipt_product_pivot->pdf)) {
-                $existingPdfs = json_decode($receipt_product_pivot->pdf, true) ?: [];
-            }
+                app(InventoryLedger::class)->syncPivot($receipt_product_pivot->fresh(['boxDetails', 'receipt']));
 
-            // Remove selected PDFs
-            if ($request->has('remove_pdfs')) {
-                $toRemove = (array) $request->input('remove_pdfs');
-                $existingPdfs = array_values(array_filter($existingPdfs, function ($pdfPath) use ($toRemove) {
-                    return !in_array($pdfPath, $toRemove);
-                }));
-                foreach ($toRemove as $pdfPath) {
-                    if (Storage::exists($pdfPath)) {
-                        Storage::delete($pdfPath);
-                    }
-                }
-            }
-
-            // Append newly uploaded PDFs
-            if ($request->hasFile('pdf')) {
-                foreach ($request->file('pdf') as $pdf_raw) {
-                    if ($pdf_raw) {
-                        $existingPdfs[] = $pdf_raw->store('uploads/receipt_social/pdf');
-                    }
-                }
-            }
-
-            // Persist PDFs array (or null if empty)
-            $receipt_product_pivot->pdf = !empty($existingPdfs) ? json_encode($existingPdfs) : null;
-
-            if ($request->has('previous_photos')) {
-                $photos = $request->previous_photos;
-            } else {
-                $photos = array();
-            }
-
-            if ($request->has('photos')) {
-                foreach ($request->photos as $key => $photo) {
-                    if (isset($photo['photo'])) {
-                        $new['photo'] = $photo['photo']->store('uploads/receipt_social/photos');
-                        $new['note'] = $photo['note'];
-                        array_push($photos, $new);
-                    }
-                }
-            }
-
-            $receipt_product_pivot->photos = json_encode($photos);
-
-            $receipt_product_pivot->save();
-
-            // Update box details if type is box - ALL products go to ReceiptSocialBoxDetail
-            if ($type == 'box') {
-                $baselines = $receipt_product_pivot->boxDetails()
-                    ->pluck('stock_baseline_qty', 'receipt_social_product_id');
-                app(InventoryLedger::class)->clearBoxDetails($receipt_product_pivot);
-
-                // Save new box details - each selected product goes here
-                if ($request->has('box_products') && is_array($request->box_products)) {
-                    foreach ($request->box_products as $boxProduct) {
-                        if (!empty($boxProduct['product_id']) && !empty($boxProduct['quantity'])) {
-                            $boxProd = ReceiptSocialProduct::findOrFail($boxProduct['product_id']);
-                            $boxQuantity = (int)$boxProduct['quantity'];
-                            // Use box_price if provided, otherwise fall back to regular price
-                            $boxPrice = $boxProduct['price'] ?? ($boxProd->box_price ?? $boxProd->price);
-                            $boxTotal = $boxQuantity * $boxPrice;
-
-                            // Store each product in ReceiptSocialBoxDetail
-                            $boxDetail = new ReceiptSocialBoxDetail();
-                            $boxDetail->receipt_social_product_pivot_id = $receipt_product_pivot->id;
-                            $boxDetail->receipt_social_product_id = $boxProduct['product_id'];
-                            $boxDetail->quantity = $boxQuantity;
-                            $boxDetail->stock_baseline_qty = (int) ($baselines[$boxProduct['product_id']] ?? 0);
-                            $boxDetail->stock_applied_qty = 0;
-                            $boxDetail->price = $boxPrice;
-                            $boxDetail->total_cost = $boxTotal;
-                            $boxDetail->save();
-                        }
-                    }
-                }
-            }
-
-            // calculate the costing of products in receipt
-            $all_receipt_product_pivot = ReceiptSocialProductPivot::where('receipt_social_id', $receipt->id)->get();
-            $sum = 0;
-            $sum2 = 0;
-            $sum3 = 0;
-            foreach ($all_receipt_product_pivot as $row) {
-                $sum += $row->total_cost;
-                $sum2 += ($row->commission * $row->quantity);
-                $sum3 += $row->extra_commission;
-            }
-
-            // update the main receipt with new costing after calculation of its products
-            $receipt->total_cost = $sum;
-            $receipt->commission = $sum2;
-            $receipt->extra_commission = $sum3;
-            if (!$receipt->is_seasoned && isset($product_for_season)) {
-                $receipt->is_seasoned = $product_for_season->product_type == 'season' ? 1 : 0;
-            }
-            $receipt->save();
-
-            app(InventoryLedger::class)->syncPivot($receipt_product_pivot->fresh(['boxDetails', 'receipt']));
-
-            DB::commit();
+                DB::commit();
             } catch (InventoryException $exception) {
                 DB::rollBack();
                 alert($exception->getMessage(), '', 'error');
@@ -606,141 +611,141 @@ class ReceiptSocialController extends Controller
 
             DB::beginTransaction();
             try {
-            $box_title = '';
+                $box_title = '';
 
-            $type = $request->type ?? 'single';
-            $receipt_product_pivot = new ReceiptSocialProductPivot();
-            $receipt_product_pivot->receipt_social_id = $request->receipt_id;
-            $receipt_product_pivot->type = $type;
+                $type = $request->type ?? 'single';
+                $receipt_product_pivot = new ReceiptSocialProductPivot();
+                $receipt_product_pivot->receipt_social_id = $request->receipt_id;
+                $receipt_product_pivot->type = $type;
 
-            if ($type == 'single') {
-                $product = ReceiptSocialProduct::findOrFail($request->product_id);
-                $receipt_product_pivot->receipt_social_product_id = $request->product_id;
-                $receipt_product_pivot->title = $product->name;
-                $receipt_product_pivot->description = $request->description;
-                $receipt_product_pivot->price = $product->price;
-                $receipt_product_pivot->quantity = $request->quantity;
-                $receipt_product_pivot->commission = ($request->quantity *  $product->commission);
-                $receipt_product_pivot->total_cost = ($request->quantity * $product->price);
+                if ($type == 'single') {
+                    $product = ReceiptSocialProduct::findOrFail($request->product_id);
+                    $receipt_product_pivot->receipt_social_product_id = $request->product_id;
+                    $receipt_product_pivot->title = $product->name;
+                    $receipt_product_pivot->description = $request->description;
+                    $receipt_product_pivot->price = $product->price;
+                    $receipt_product_pivot->quantity = $request->quantity;
+                    $receipt_product_pivot->commission = ($request->quantity *  $product->commission);
+                    $receipt_product_pivot->total_cost = ($request->quantity * $product->price);
 
-                $product_for_season = $product;
-            } else {
-                // Box type - ONE pivot record, all products go to ReceiptSocialBoxDetail
-                // Box pivot does NOT reference a single product - it's a container
-                $receipt_product_pivot->receipt_social_product_id = null;
-                $receipt_product_pivot->title = 'بوكس';
-                $receipt_product_pivot->description = $request->description;
+                    $product_for_season = $product;
+                } else {
+                    // Box type - ONE pivot record, all products go to ReceiptSocialBoxDetail
+                    // Box pivot does NOT reference a single product - it's a container
+                    $receipt_product_pivot->receipt_social_product_id = null;
+                    $receipt_product_pivot->title = 'بوكس';
+                    $receipt_product_pivot->description = $request->description;
 
-                // Calculate totals from box details ONLY
-                $total_box_cost = 0;
-                $total_quantity = 0;
-                $total_box_commission = 0;
+                    // Calculate totals from box details ONLY
+                    $total_box_cost = 0;
+                    $total_quantity = 0;
+                    $total_box_commission = 0;
 
-                if ($request->has('box_products') && is_array($request->box_products)) {
-                    $boxProducts = $request->box_products;
-                    $lastBox = end($boxProducts);
+                    if ($request->has('box_products') && is_array($request->box_products)) {
+                        $boxProducts = $request->box_products;
+                        $lastBox = end($boxProducts);
+                        foreach ($request->box_products as $boxProduct) {
+                            if (!empty($boxProduct['product_id']) && !empty($boxProduct['quantity'])) {
+                                $boxProd = ReceiptSocialProduct::findOrFail($boxProduct['product_id']);
+                                // Check if current one is last
+                                $isLast = ($boxProduct === $lastBox);
+                                $box_title .= $boxProd->name . ($isLast ? '' : ' + ');
+                                $boxQuantity = (int)$boxProduct['quantity'];
+                                $total_quantity += $boxQuantity;
+                                // Use box_price if provided, otherwise fall back to regular price
+                                $boxPrice = $boxProduct['price'] ?? ($boxProd->box_price ?? $boxProd->price);
+                                $boxTotal = $boxQuantity * $boxPrice;
+
+                                $total_box_cost += $boxTotal;
+                                $total_box_commission += ($boxQuantity * ($boxProd->commission ?? 0));
+
+                                if (!isset($product_for_season)) {
+                                    $product_for_season = $boxProd;
+                                }
+                            }
+                        }
+                    }
+
+                    // Set pivot totals based on calculated box details
+                    $receipt_product_pivot->quantity = $total_quantity;
+                    $receipt_product_pivot->price = $total_box_cost;
+                    $receipt_product_pivot->total_cost = $total_box_cost;
+                    $receipt_product_pivot->commission = $total_box_commission;
+                    $receipt_product_pivot->title = $box_title;
+                }
+
+                if ($request->hasFile('pdf')) {
+                    $pdfs = array();
+                    foreach ($request->pdf as $key => $pdf_raw) {
+                        $pdfs[] = $pdf_raw->store('uploads/receipt_social/pdf');
+                    }
+                    $receipt_product_pivot->pdf = json_encode($pdfs);
+                }
+
+                $photos = array();
+
+                if ($request->has('photos')) {
+                    foreach ($request->photos as $key => $photo) {
+                        if (isset($photo['photo'])) {
+                            $photos[$key]['photo'] = $photo['photo']->store('uploads/receipt_social/photos');
+                            $photos[$key]['note'] = $photo['note'];
+                        }
+                    }
+                    $receipt_product_pivot->photos = json_encode($photos);
+                }
+
+                $receipt_product_pivot->save();
+
+                // Save box details if type is box - ALL products go to ReceiptSocialBoxDetail
+                if ($type == 'box' && $request->has('box_products') && is_array($request->box_products)) {
                     foreach ($request->box_products as $boxProduct) {
                         if (!empty($boxProduct['product_id']) && !empty($boxProduct['quantity'])) {
                             $boxProd = ReceiptSocialProduct::findOrFail($boxProduct['product_id']);
-                            // Check if current one is last
-                            $isLast = ($boxProduct === $lastBox);
-                            $box_title .= $boxProd->name . ($isLast ? '' : ' + ');
                             $boxQuantity = (int)$boxProduct['quantity'];
-                            $total_quantity += $boxQuantity;
                             // Use box_price if provided, otherwise fall back to regular price
                             $boxPrice = $boxProduct['price'] ?? ($boxProd->box_price ?? $boxProd->price);
                             $boxTotal = $boxQuantity * $boxPrice;
 
-                            $total_box_cost += $boxTotal;
-                            $total_box_commission += ($boxQuantity * ($boxProd->commission ?? 0));
-
-                            if (!isset($product_for_season)) {
-                                $product_for_season = $boxProd;
-                            }
+                            // Store each product in ReceiptSocialBoxDetail
+                            $boxDetail = new ReceiptSocialBoxDetail();
+                            $boxDetail->receipt_social_product_pivot_id = $receipt_product_pivot->id;
+                            $boxDetail->receipt_social_product_id = $boxProduct['product_id'];
+                            $boxDetail->quantity = $boxQuantity;
+                            $boxDetail->price = $boxPrice;
+                            $boxDetail->total_cost = $boxTotal;
+                            $boxDetail->save();
                         }
                     }
                 }
 
-                // Set pivot totals based on calculated box details
-                $receipt_product_pivot->quantity = $total_quantity;
-                $receipt_product_pivot->price = $total_box_cost;
-                $receipt_product_pivot->total_cost = $total_box_cost;
-                $receipt_product_pivot->commission = $total_box_commission;
-                $receipt_product_pivot->title = $box_title;
-            }
-
-            if ($request->hasFile('pdf')) {
-                $pdfs = array();
-                foreach ($request->pdf as $key => $pdf_raw) {
-                    $pdfs[] = $pdf_raw->store('uploads/receipt_social/pdf');
+                $receipt_products = ReceiptSocialProductPivot::where('receipt_social_id', $request->receipt_id)->get();
+                $sum = 0;
+                $sum2 = 0;
+                $sum3 = 0;
+                foreach ($receipt_products as $row) {
+                    $sum += $row->total_cost;
+                    $sum2 += $row->commission;
+                    $sum3 += $row->extra_commission;
                 }
-                $receipt_product_pivot->pdf = json_encode($pdfs);
-            }
+                $receipt->total_cost = $sum;
+                $receipt->commission = $sum2;
+                $receipt->extra_commission = $sum3;
+                if (!$receipt->is_seasoned && isset($product_for_season)) {
+                    $receipt->is_seasoned = $product_for_season->product_type == 'season' ? 1 : 0;
+                }
 
-            $photos = array();
-
-            if ($request->has('photos')) {
-                foreach ($request->photos as $key => $photo) {
-                    if (isset($photo['photo'])) {
-                        $photos[$key]['photo'] = $photo['photo']->store('uploads/receipt_social/photos');
-                        $photos[$key]['note'] = $photo['note'];
+                $isFreeShopifyShipping = !empty($receipt->shopify_id) && (float) $receipt->shipping_country_cost == 0.0;
+                if (!$isFreeShopifyShipping && isset($product_for_season) && $product_for_season->has_shipping_offer) {
+                    $zone = Zone::whereHas('countries', function ($q) use ($receipt) {
+                        $q->where('country_id', $receipt->shipping_country_id);
+                    })->first();
+                    if ($zone) {
+                        $receipt->shipping_country_cost = $zone->delivery_cost_offer;
                     }
                 }
-                $receipt_product_pivot->photos = json_encode($photos);
-            }
-
-            $receipt_product_pivot->save();
-
-            // Save box details if type is box - ALL products go to ReceiptSocialBoxDetail
-            if ($type == 'box' && $request->has('box_products') && is_array($request->box_products)) {
-                foreach ($request->box_products as $boxProduct) {
-                    if (!empty($boxProduct['product_id']) && !empty($boxProduct['quantity'])) {
-                        $boxProd = ReceiptSocialProduct::findOrFail($boxProduct['product_id']);
-                        $boxQuantity = (int)$boxProduct['quantity'];
-                        // Use box_price if provided, otherwise fall back to regular price
-                        $boxPrice = $boxProduct['price'] ?? ($boxProd->box_price ?? $boxProd->price);
-                        $boxTotal = $boxQuantity * $boxPrice;
-
-                        // Store each product in ReceiptSocialBoxDetail
-                        $boxDetail = new ReceiptSocialBoxDetail();
-                        $boxDetail->receipt_social_product_pivot_id = $receipt_product_pivot->id;
-                        $boxDetail->receipt_social_product_id = $boxProduct['product_id'];
-                        $boxDetail->quantity = $boxQuantity;
-                        $boxDetail->price = $boxPrice;
-                        $boxDetail->total_cost = $boxTotal;
-                        $boxDetail->save();
-                    }
-                }
-            }
-
-            $receipt_products = ReceiptSocialProductPivot::where('receipt_social_id', $request->receipt_id)->get();
-            $sum = 0;
-            $sum2 = 0;
-            $sum3 = 0;
-            foreach ($receipt_products as $row) {
-                $sum += $row->total_cost;
-                $sum2 += $row->commission;
-                $sum3 += $row->extra_commission;
-            }
-            $receipt->total_cost = $sum;
-            $receipt->commission = $sum2;
-            $receipt->extra_commission = $sum3;
-            if (!$receipt->is_seasoned && isset($product_for_season)) {
-                $receipt->is_seasoned = $product_for_season->product_type == 'season' ? 1 : 0;
-            }
-
-            $isFreeShopifyShipping = !empty($receipt->shopify_id) && (float) $receipt->shipping_country_cost == 0.0;
-            if (!$isFreeShopifyShipping && isset($product_for_season) && $product_for_season->has_shipping_offer) {
-                $zone = Zone::whereHas('countries', function ($q) use ($receipt) {
-                    $q->where('country_id', $receipt->shipping_country_id);
-                })->first();
-                if ($zone) {
-                    $receipt->shipping_country_cost = $zone->delivery_cost_offer;
-                }
-            }
-            $receipt->save();
-            app(InventoryLedger::class)->syncPivot($receipt_product_pivot->fresh(['boxDetails', 'receipt']));
-            DB::commit();
+                $receipt->save();
+                app(InventoryLedger::class)->syncPivot($receipt_product_pivot->fresh(['boxDetails', 'receipt']));
+                DB::commit();
             } catch (InventoryException $exception) {
                 DB::rollBack();
                 alert($exception->getMessage(), '', 'error');
@@ -766,66 +771,42 @@ class ReceiptSocialController extends Controller
     {
         abort_if(Gate::denies('receipt_social_access'), Response::HTTP_FORBIDDEN, '403 Forbidden');
 
-        $staffs = User::whereIn('user_type', ['staff', 'admin'])->get();
-        $delivery_mans = User::whereIn('user_type', ['delivery_man', 'courier'])->get();
-        $socials = Social::all();
-        $seasons = Season::orderByDesc('year')->orderByDesc('start_date')->get();
-        $countries = Country::where('status', 1)->get()->groupBy('type');
-        $websites = WebsiteSetting::pluck('site_name', 'id');
-        $financial_accounts = FinancialAccount::get();
-        $receiptSocialProducts = ReceiptSocialProduct::all();
-        $zones = Zone::all();
+        $cacheTtl = config('panel.cache_time_medium', 3600);
+
+        $staffs = Cache::remember(ReceiptSocialIndexCache::STAFFS, $cacheTtl, function () {
+            return User::whereIn('user_type', ['staff', 'admin'])->get(['id', 'name', 'user_type']);
+        });
+        $delivery_mans = Cache::remember(ReceiptSocialIndexCache::DELIVERY_MANS, $cacheTtl, function () {
+            return User::whereIn('user_type', ['delivery_man', 'courier'])->get(['id', 'name', 'user_type']);
+        });
+        $socials = Cache::remember(ReceiptSocialIndexCache::SOCIALS, $cacheTtl, function () {
+            return Social::all(['id', 'name']);
+        });
+        $seasons = Cache::remember(ReceiptSocialIndexCache::SEASONS, $cacheTtl, function () {
+            return Season::orderByDesc('year')->orderByDesc('start_date')->get();
+        });
+        $countries = Cache::remember(ReceiptSocialIndexCache::COUNTRIES, $cacheTtl, function () {
+            return Country::where('status', 1)->get(['id', 'name', 'type', 'cost'])->groupBy('type');
+        });
+        $websites = Cache::remember(ReceiptSocialIndexCache::WEBSITES, $cacheTtl, function () {
+            return WebsiteSetting::pluck('site_name', 'id');
+        });
+        $financial_accounts = Cache::remember(ReceiptSocialIndexCache::FINANCIAL_ACCOUNTS, $cacheTtl, function () {
+            return FinancialAccount::get(['id', 'account', 'description']);
+        });
+        $receiptSocialProducts = Cache::remember(ReceiptSocialIndexCache::PRODUCTS, $cacheTtl, function () {
+            return ReceiptSocialProduct::select('id', 'name')->orderBy('name')->get();
+        });
+        $zones = Cache::remember(ReceiptSocialIndexCache::ZONES, $cacheTtl, function () {
+            return Zone::all(['id', 'name']);
+        });
 
         if ($request->has('cancel_popup')) {
             session()->put('store_receipt_socail_id', null);
             session()->put('update_receipt_socail_id', null);
         }
 
-        $phone = null;
-        $client_name = null;
-        $order_num = null;
-        $client_type = null;
-        $delivery_status = null;
-        $payment_status = null;
-        $staff_id = null;
-        $delivery_man_id = null;
-        $from = null;
-        $to = null;
-        $from_date = null;
-        $to_date = null;
-        $date_type = null;
-        $social_id = null;
-        $exclude = null;
-        $include = null;
-        $sent_to_delivery = null;
-        $confirm = null;
-        $quickly = null;
-        $done = null;
-        $supplied = null;
-        $returned = null;
-        $country_id = null;
-        $playlist_status = null;
-        $description = null;
-        $deleted = null;
-        $deposit_type = null;
-        $total_cost = null;
-        $financial_account_id = null;
-        $website_setting_id = null;
-        $product_type = null;
-        $isShopify = null;
-        $isHold = null;
         $enable_multiple_form_submit = true;
-        $general_search = null;
-        $selectedProducts = null;
-        $zone_id = null;
-        $has_followup = null;
-        $shopify_order_num = null;
-        $tracking_number = null;
-        $status_code = null;
-        $quickly_return = null;
-        $utm = null;
-        $season_ids = null;
-
 
         $currentCreatorShift = EmployeeShift::where('user_id', auth()->user()->id)
             ->where('type', 'creator')
@@ -833,263 +814,8 @@ class ReceiptSocialController extends Controller
             ->latest('started_at')
             ->first();
 
-        if (request('deleted')) {
-            abort_if(Gate::denies('soft_delete'), Response::HTTP_FORBIDDEN, '403 Forbidden');
-            $deleted = 1;
-            $receipts = ReceiptSocial::with(['staff:id,name', 'delivery_man:id,name', 'socials', 'shipping_country', 'financial_account'])->withCount('receiptsReceiptSocialProducts')->withCount('followups')->onlyTrashed();
-        } else {
-            $receipts = ReceiptSocial::with(['staff:id,name', 'delivery_man:id,name', 'socials', 'shipping_country', 'financial_account'])->withCount('receiptsReceiptSocialProducts')->withCount('followups');
-        }
-        if ($request->general_search != null) {
-            $general_search = $request->general_search;
-            $receipts = $receipts->where(function ($query) use ($general_search) {
-                $query->where('order_num', 'like', '%' . $general_search . '%')
-                    ->orWhere('phone_number', 'like', '%' . $general_search . '%')
-                    ->orWhere('phone_number_2', 'like', '%' . $general_search . '%')
-                    ->orWhere('client_name', 'like', '%' . $general_search . '%')
-                    ->orWhere('shopify_order_num', 'like', '%' . $general_search . '%')
-                    ->orWhere('tracking_number', 'like', '%' . $general_search . '%');
-            });
-        }
-
-        if ($request->shopify_order_num != null) {
-            $shopify_order_num = $request->shopify_order_num;
-            $receipts = $receipts->where('shopify_order_num', 'like', '%' . $shopify_order_num . '%');
-        }
-        if ($request->tracking_number != null) {
-            $tracking_number = $request->tracking_number;
-            $receipts = $receipts->where('tracking_number', 'like', '%' . $tracking_number . '%');
-        }
-        if ($request->selectedProducts != null) {
-            $selectedProducts = $request->selectedProducts;
-            $receipts = $receipts->whereHas('receiptsReceiptSocialProducts', function ($query) use ($selectedProducts) {
-                $query->whereIn('receipt_social_product_id', $selectedProducts);
-            });
-        }
-
-        if ($request->client_type != null) {
-            $receipts = $receipts->where('client_type', $request->client_type);
-            $client_type = $request->client_type;
-        }
-        if ($request->has_followup != null) {
-            $has_followup = $request->has_followup;
-            if ($has_followup == 1) {
-                $receipts = $receipts->whereHas('followups');
-            } else {
-                $receipts = $receipts->whereDoesntHave('followups');
-            }
-        }
-        if ($request->status_code != null) {
-            $status_code = $request->status_code;
-            if ($status_code == 'other') {
-                $receipts = $receipts->whereNotIn('status_code', ['OFD', 'POD', 'AH']);
-            } else {
-                $receipts = $receipts->where('status_code', $status_code);
-            }
-        }
-        if ($request->utm != null) {
-            $utm = $request->utm;
-            $receipts = $receipts->where('utm_details', 'like', '%' . $utm . '%');
-        }
-        if ($request->quickly_return != null) {
-            $quickly_return = $request->quickly_return;
-            if ($quickly_return == 1) {
-                $receipts = $receipts->where('quickly_return', 1);
-            } else {
-                $receipts = $receipts->where('quickly_return', 0);
-            }
-        }
-        if ($request->country_id != null) {
-            $country_id = $request->country_id;
-            $receipts = $receipts->where('shipping_country_id', $country_id);
-        }
-        if ($request->isHold != null) {
-            $isHold = $request->isHold;
-            $receipts = $receipts->where('hold', $isHold);
-        }
-        if ($request->zone_id != null) {
-            $zone_id = $request->zone_id;
-            $zone = Zone::with('countries')->find($zone_id);
-            $receipts = $receipts->whereIn('shipping_country_id', $zone->countries->pluck('id'));
-        }
-        if ($request->isShopify != null) {
-            $isShopify = $request->isShopify;
-            if ($isShopify == 1) {
-                $receipts = $receipts->whereNotNull('shopify_id');
-            } else {
-                $receipts = $receipts->whereNull('shopify_id');
-            }
-        }
-
-        if ($request->sent_to_delivery != null) {
-            $sent_to_delivery = $request->sent_to_delivery;
-            if ($sent_to_delivery) {
-                $receipts = $receipts->whereNotNull('send_to_delivery_date');
-            } else {
-                $receipts = $receipts->whereNull('send_to_delivery_date');
-            }
-        }
-
-        if ($request->product_type != null) {
-            $product_type = $request->product_type;
-            if ($product_type == 1) {
-                $receipts = $receipts->whereHas('receiptsReceiptSocialProducts.products', function ($query) {
-                    $query->where('product_type', 'season');
-                });
-            } else {
-                $receipts = $receipts->whereHas('receiptsReceiptSocialProducts.products', function ($query) {
-                    $query->where('product_type', '!=', 'season')->orWhereNull('product_type');
-                });
-            }
-        }
-
-        if ($request->social_id != null) {
-            $social_id = $request->social_id;
-            $GLOBALS['social_id'] = $social_id;
-            $receipts = $receipts->whereHas('socials', function ($q) {
-                $q->where('id', $GLOBALS['social_id']);
-            });
-        }
-
-        if ($request->deposit_type != null) {
-            $receipts = $receipts->where('deposit_type', $request->deposit_type);
-            $deposit_type = $request->deposit_type;
-        }
-
-        if ($request->total_cost != null) {
-            $receipts = $receipts->where('total_cost', '>=', $request->total_cost);
-            $total_cost = $request->total_cost;
-        }
-
-        if ($request->financial_account_id != null) {
-            $receipts = $receipts->where('financial_account_id', $request->financial_account_id);
-            $financial_account_id = $request->financial_account_id;
-        }
-
-        if ($request->done != null) {
-            $receipts = $receipts->where('done', $request->done);
-            $done = $request->done;
-        }
-
-        if ($request->supplied != null) {
-            $receipts = $receipts->where('supplied', $request->supplied);
-            $supplied = $request->supplied;
-        }
-
-        if ($request->confirm != null) {
-            $receipts = $receipts->where('confirm', $request->confirm);
-            $confirm = $request->confirm;
-        }
-
-        if ($request->returned != null) {
-            $receipts = $receipts->where('returned', $request->returned);
-            $returned = $request->returned;
-        }
-
-        if ($request->playlist_status != null) {
-            $receipts = $receipts->where('playlist_status', $request->playlist_status);
-            $playlist_status = $request->playlist_status;
-        }
-        if ($request->quickly != null) {
-            $receipts = $receipts->where('quickly', $request->quickly);
-            $quickly = $request->quickly;
-        }
-
-        if ($request->staff_id != null) {
-            $receipts = $receipts->where('staff_id', $request->staff_id);
-            $staff_id = $request->staff_id;
-        }
-
-        if ($request->website_setting_id != null) {
-            $receipts = $receipts->where('website_setting_id', $request->website_setting_id);
-            $website_setting_id = $request->website_setting_id;
-        }
-
-        if ($request->delivery_man_id != null) {
-            $receipts = $receipts->where('delivery_man_id', $request->delivery_man_id);
-            $delivery_man_id = $request->delivery_man_id;
-        }
-
-        if ($request->description != null) {
-            $description = $request->description;
-            $receipts = $receipts->whereHas('receiptsReceiptSocialProducts', function ($query) use ($description) {
-                $query->where('description', 'like', '%' . $description . '%');
-            });
-        }
-        if ($request->phone != null) {
-            global $phone;
-            $phone = $request->phone;
-            $receipts = $receipts->where(function ($query) {
-                $query->where('phone_number', 'like', '%' . $GLOBALS['phone'] . '%')
-                    ->orWhere('phone_number_2', 'like', '%' . $GLOBALS['phone'] . '%');
-            });
-        }
-        if ($request->client_name != null) {
-            $receipts = $receipts->where('client_name', 'like', '%' . $request->client_name . '%');
-            $client_name = $request->client_name;
-        }
-        if ($request->order_num != null) {
-            $receipts = $receipts->where('order_num', 'like', '%' . $request->order_num . '%');
-            $order_num = $request->order_num;
-        }
-        if ($request->delivery_status != null) {
-            $receipts = $receipts
-                ->where('delivery_status', $request->delivery_status);
-            $delivery_status = $request->delivery_status;
-        }
-        if ($request->payment_status != null) {
-            $receipts = $receipts
-                ->where('payment_status', $request->payment_status);
-            $payment_status = $request->payment_status;
-        }
-        if ($request->from != null && $request->to != null) {
-            $from = $request->from;
-            $to = $request->to;
-            $receipts = $receipts->whereBetween('order_num', ['receipt-social#' . $from,  'receipt-social#' . $to]);
-        }
-        if ($request->from_date != null && $request->to_date != null && $request->date_type != null) {
-            $from_date = \Carbon\Carbon::createFromFormat(config('panel.date_format') . ' ' . config('panel.time_format'), $request->from_date . ' ' . '12:00 am')->format('Y-m-d H:i:s');
-            $to_date = \Carbon\Carbon::createFromFormat(config('panel.date_format') . ' ' . config('panel.time_format'), $request->to_date . ' ' . '11:59 pm')->format('Y-m-d H:i:s');
-            $date_type = $request->date_type;
-            $receipts = $receipts->whereBetween($date_type, [$from_date, $to_date]);
-        }
-        if ($request->season_ids != null) {
-            $season_ids = array_filter((array) $request->season_ids);
-            if (!empty($season_ids)) {
-                $selectedSeasons = Season::whereIn('id', $season_ids)->get();
-                $receipts = $receipts->where(function ($query) use ($selectedSeasons) {
-                    foreach ($selectedSeasons as $season) {
-                        $start = Carbon::parse($season->getRawStartDate())->startOfDay()->format('Y-m-d H:i:s');
-                        $end = Carbon::parse($season->getRawEndDate())->endOfDay()->format('Y-m-d H:i:s');
-                        $query->orWhereBetween('created_at', [$start, $end]);
-                    }
-                });
-            }
-        }
-        if ($request->exclude != null) {
-            $exclude = $request->exclude;
-            foreach (explode(',', $exclude) as $exc) {
-                $exclude2[] = $exc;
-            }
-            $receipts = $receipts->where(function ($query) use ($exclude2) {
-                for ($i = 0; $i < count($exclude2); $i++) {
-                    $query->orwhere('order_num', 'not like',  '%' . $exclude2[$i] . '%');
-                }
-            });
-        }
-        if ($request->include != null) {
-            $include = $request->include;
-            foreach (explode(',', $include) as $inc) {
-                foreach (explode(' ', $inc) as $inccc) {
-                    $include2[] = $inccc;
-                }
-            }
-            $receipts = $receipts->where(function ($query) use ($include2) {
-                for ($i = 0; $i < count($include2); $i++) {
-                    $query->orwhere('order_num', 'like',  '%#' . $include2[$i]);
-                }
-            });
-        }
+        [$receipts, $filters] = $this->buildReceiptSocialIndexQuery($request, true);
+        extract($filters, EXTR_SKIP);
 
         if ($request->has('download')) {
             return Excel::download(new ReceiptSocialExport($receipts->with('receiptsReceiptSocialProducts')->get()), 'social_receipts_(' . $from_date . ')_(' . $to_date . ')_(' . $request->client_name . ').xlsx');
@@ -1113,26 +839,15 @@ class ReceiptSocialController extends Controller
         }
 
 
-        // Clone the query for statistics
-        $statisticsQuery = clone $receipts;
-
-        // Perform all aggregations in a single query
-        $statisticsData = $statisticsQuery->selectRaw('
-                SUM(commission) as total_commission,
-                SUM(extra_commission) as total_extra_commission,
-                SUM(shipping_country_cost) as total_shipping_country_cost,
-                SUM(deposit) as total_deposit,
-                SUM(total_cost) as total_total_cost,
-                SUM(discounted_amount) as total_discounted_amount
-            ')->first();
-
+        // Defer heavy SUM aggregations — loaded via AJAX when stats panel is opened
         $statistics = [
-            'total_total_cost_without_deposit' => $statisticsData->total_total_cost + $statisticsData->total_extra_commission - $statisticsData->total_deposit - $statisticsData->total_discounted_amount,
-            'total_shipping_country_cost' => $statisticsData->total_shipping_country_cost,
-            'total_deposit' => $statisticsData->total_deposit,
-            'total_total_cost' => $statisticsData->total_total_cost + $statisticsData->total_extra_commission - $statisticsData->total_discounted_amount,
-            'total_grand_total' => $statisticsData->total_total_cost + $statisticsData->total_extra_commission - $statisticsData->total_discounted_amount + $statisticsData->total_shipping_country_cost - $statisticsData->total_deposit,
+            'total_total_cost_without_deposit' => 0,
+            'total_shipping_country_cost' => 0,
+            'total_deposit' => 0,
+            'total_total_cost' => 0,
+            'total_grand_total' => 0,
         ];
+        $statisticsDeferred = Gate::allows('statistics_receipts');
 
         $receipts = $receipts->orderBy('quickly', 'desc')->orderBy('quickly_return', 'desc')->orderBy('client_review', 'desc')->orderBy('created_at', 'desc')->paginate(15);
 
@@ -1192,7 +907,8 @@ class ReceiptSocialController extends Controller
                 'utm',
                 'seasons',
                 'season_ids',
-                'currentCreatorShift'
+                'currentCreatorShift',
+                'statisticsDeferred'
             ));
         }
 
@@ -1251,8 +967,27 @@ class ReceiptSocialController extends Controller
             'utm',
             'seasons',
             'season_ids',
-            'currentCreatorShift'
+            'currentCreatorShift',
+            'statisticsDeferred'
         ));
+    }
+
+
+    public function statistics(Request $request)
+    {
+        abort_if(Gate::denies('receipt_social_access'), Response::HTTP_FORBIDDEN, '403 Forbidden');
+        abort_if(Gate::denies('statistics_receipts'), Response::HTTP_FORBIDDEN, '403 Forbidden');
+
+        [$receipts] = $this->buildReceiptSocialIndexQuery($request, false);
+        $statistics = $this->calculateReceiptSocialStatistics($receipts);
+
+        return response()->json([
+            'total_deposit' => round((float) $statistics['total_deposit']),
+            'total_total_cost' => round((float) $statistics['total_total_cost']),
+            'total_total_cost_without_deposit' => round((float) $statistics['total_total_cost_without_deposit']),
+            'total_shipping_country_cost' => round((float) $statistics['total_shipping_country_cost']),
+            'total_grand_total' => round((float) $statistics['total_grand_total']),
+        ]);
     }
 
 

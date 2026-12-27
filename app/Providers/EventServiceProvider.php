@@ -3,18 +3,26 @@
 namespace App\Providers;
 
 use App\Models\Country;
+use App\Models\FinancialAccount;
 use App\Models\ReceiptBranch;
 use App\Models\ReceiptClient;
 use App\Models\ReceiptCompany;
 use App\Models\ReceiptOutgoing;
 use App\Models\ReceiptPriceView;
 use App\Models\ReceiptSocial;
+use App\Models\ReceiptSocialProduct;
+use App\Models\Season;
+use App\Models\Social;
+use App\Models\User;
+use App\Models\WebsiteSetting;
+use App\Models\Zone;
 use App\Observers\CountryObserver;
 use App\Observers\ReceiptClientObserver;
 use App\Observers\ReceiptCompanyObserver;
 use App\Observers\ReceiptOutgoingObserver;
 use App\Observers\ReceiptPriceViewObserver;
 use App\Observers\ReceiptBranchObserver;
+use App\Observers\ReceiptSocialIndexCacheObserver;
 use App\Observers\ReceiptSocialObserver;
 use App\Listeners\Shipping\SyncCoreOrderOnShipmentStatusChanged;
 use Illuminate\Auth\Events\Registered;
@@ -51,6 +59,15 @@ class EventServiceProvider extends ServiceProvider
         ReceiptCompany::observe(ReceiptCompanyObserver::class);
         ReceiptPriceView::observe(ReceiptPriceViewObserver::class);
         Country::observe(CountryObserver::class);
+
+        User::observe(ReceiptSocialIndexCacheObserver::class);
+        Social::observe(ReceiptSocialIndexCacheObserver::class);
+        Season::observe(ReceiptSocialIndexCacheObserver::class);
+        Country::observe(ReceiptSocialIndexCacheObserver::class);
+        WebsiteSetting::observe(ReceiptSocialIndexCacheObserver::class);
+        FinancialAccount::observe(ReceiptSocialIndexCacheObserver::class);
+        ReceiptSocialProduct::observe(ReceiptSocialIndexCacheObserver::class);
+        Zone::observe(ReceiptSocialIndexCacheObserver::class);
     }
 
     /**

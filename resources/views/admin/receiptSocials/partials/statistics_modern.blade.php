@@ -33,7 +33,13 @@
                         <i class="fas fa-hand-holding-usd"></i>
                     </div>
                     <div class="stat-content">
-                        <h3>{{ dashboard_currency(number_format(round($statistics['total_deposit']))) }}</h3>
+                        <h3 id="stat-total-deposit">
+                            @if(!empty($statisticsDeferred))
+                                <i class="fas fa-spinner fa-spin"></i>
+                            @else
+                                {{ dashboard_currency(number_format(round($statistics['total_deposit']))) }}
+                            @endif
+                        </h3>
                         <p>إجمالي العربون</p>
                     </div>
                 </div>
@@ -43,7 +49,13 @@
                         <i class="fas fa-money-bill-wave"></i>
                     </div>
                     <div class="stat-content">
-                        <h3>{{ dashboard_currency(number_format(round($statistics['total_total_cost']))) }}</h3>
+                        <h3 id="stat-total-total-cost">
+                            @if(!empty($statisticsDeferred))
+                                <i class="fas fa-spinner fa-spin"></i>
+                            @else
+                                {{ dashboard_currency(number_format(round($statistics['total_total_cost']))) }}
+                            @endif
+                        </h3>
                         <p>المجموع بالعربون</p>
                         <small>( العمولة + المنتجات - الخصم )</small>
                     </div>
@@ -54,7 +66,12 @@
                         <i class="fas fa-calculator"></i>
                     </div>
                     <div class="stat-content">
-                        <h3>{{ dashboard_currency(number_format(round($statistics['total_total_cost_without_deposit']))) }}
+                        <h3 id="stat-total-total-cost-without-deposit">
+                            @if(!empty($statisticsDeferred))
+                                <i class="fas fa-spinner fa-spin"></i>
+                            @else
+                                {{ dashboard_currency(number_format(round($statistics['total_total_cost_without_deposit']))) }}
+                            @endif
                         </h3>
                         <p>المجموع بدون العربون</p>
                         <small>( المنتجات + العمولة - الخصم - العربون )</small>
@@ -66,7 +83,12 @@
                         <i class="fas fa-shipping-fast"></i>
                     </div>
                     <div class="stat-content">
-                        <h3>{{ dashboard_currency(number_format(round($statistics['total_shipping_country_cost']))) }}
+                        <h3 id="stat-total-shipping-country-cost">
+                            @if(!empty($statisticsDeferred))
+                                <i class="fas fa-spinner fa-spin"></i>
+                            @else
+                                {{ dashboard_currency(number_format(round($statistics['total_shipping_country_cost']))) }}
+                            @endif
                         </h3>
                         <p>إجمالي الشحن</p>
                     </div>
@@ -77,7 +99,13 @@
                         <i class="fas fa-chart-line"></i>
                     </div>
                     <div class="stat-content">
-                        <h3>{{ dashboard_currency(number_format(round($statistics['total_grand_total']))) }}</h3>
+                        <h3 id="stat-total-grand-total">
+                            @if(!empty($statisticsDeferred))
+                                <i class="fas fa-spinner fa-spin"></i>
+                            @else
+                                {{ dashboard_currency(number_format(round($statistics['total_grand_total']))) }}
+                            @endif
+                        </h3>
                         <p>المجموع الصافي</p>
                         <small>( المنتجات + العمولة - الخصم - العربون + الشحن )</small>
                     </div>
@@ -426,6 +454,8 @@
             let orderStatusChart = null;
             let revenueChart = null;
             let customerChart = null;
+            let receiptSocialStatsLoaded = false;
+            let receiptSocialStatsLoading = false;
 
             document.addEventListener('DOMContentLoaded', function() {
 
@@ -439,6 +469,43 @@
                 }
             });
 
+            function formatReceiptSocialStat(value) {
+                return Number(value || 0).toLocaleString() + ' EGP';
+            }
+
+            function loadReceiptSocialStatistics() {
+                @if(empty($statisticsDeferred))
+                    return;
+                @endif
+
+                if (receiptSocialStatsLoaded || receiptSocialStatsLoading) {
+                    return;
+                }
+
+                receiptSocialStatsLoading = true;
+
+                $.ajax({
+                    url: '{{ route('admin.receipt-socials.statistics') }}',
+                    type: 'GET',
+                    data: @json(request()->query()),
+                    success: function(data) {
+                        $('#stat-total-deposit').text(formatReceiptSocialStat(data.total_deposit));
+                        $('#stat-total-total-cost').text(formatReceiptSocialStat(data.total_total_cost));
+                        $('#stat-total-total-cost-without-deposit').text(formatReceiptSocialStat(data.total_total_cost_without_deposit));
+                        $('#stat-total-shipping-country-cost').text(formatReceiptSocialStat(data.total_shipping_country_cost));
+                        $('#stat-total-grand-total').text(formatReceiptSocialStat(data.total_grand_total));
+                        receiptSocialStatsLoaded = true;
+                    },
+                    error: function() {
+                        $('#stat-total-deposit, #stat-total-total-cost, #stat-total-total-cost-without-deposit, #stat-total-shipping-country-cost, #stat-total-grand-total')
+                            .text('—');
+                    },
+                    complete: function() {
+                        receiptSocialStatsLoading = false;
+                    }
+                });
+            }
+
             function toggleModernStats() {
                 const statsContent = document.getElementById('modernStatsContent');
                 const toggleIcon = document.getElementById('modernStatsToggleIcon');
@@ -451,6 +518,7 @@
                         toggleIcon.classList.remove('fa-chevron-down');
                         toggleIcon.classList.add('fa-chevron-up');
                         toggleIcon.classList.add('rotated');
+                        loadReceiptSocialStatistics();
                     } else {
                         // Collapse
                         statsContent.style.display = 'none';
