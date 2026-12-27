@@ -126,6 +126,8 @@ Route::group(['prefix' => 'admin', 'as' => 'admin.', 'namespace' => 'Admin', 'mi
     Route::get('receipt-socials/customer-report', 'ReceiptSocialController@customerReport')->name('receipt-socials.customer-report');
     Route::get('receipt-socials/customer-chart', 'ReceiptSocialController@customerChart')->name('receipt-socials.customer-chart');
     Route::get('receipt-socials/statistics', 'ReceiptSocialController@statistics')->name('receipt-socials.statistics');
+    Route::get('receipt-socials/filter-options', 'ReceiptSocialController@filterOptions')->name('receipt-socials.filter-options');
+    Route::get('receipt-socials/filter-products', 'ReceiptSocialController@filterProducts')->name('receipt-socials.filter-products');
     Route::get('receipt-socials/airwaybill-pdf/{id}', 'ReceiptSocialController@getAirwayBillPdf')->name('receipt-socials.airwaybill-pdf');
     Route::resource('receipt-socials', 'ReceiptSocialController');
 

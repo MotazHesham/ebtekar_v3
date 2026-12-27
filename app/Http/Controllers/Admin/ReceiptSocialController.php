@@ -773,32 +773,9 @@ class ReceiptSocialController extends Controller
 
         $cacheTtl = config('panel.cache_time_medium', 3600);
 
-        $staffs = Cache::remember(ReceiptSocialIndexCache::STAFFS, $cacheTtl, function () {
-            return User::whereIn('user_type', ['staff', 'admin'])->get(['id', 'name', 'user_type']);
-        });
-        $delivery_mans = Cache::remember(ReceiptSocialIndexCache::DELIVERY_MANS, $cacheTtl, function () {
-            return User::whereIn('user_type', ['delivery_man', 'courier'])->get(['id', 'name', 'user_type']);
-        });
-        $socials = Cache::remember(ReceiptSocialIndexCache::SOCIALS, $cacheTtl, function () {
-            return Social::all(['id', 'name']);
-        });
-        $seasons = Cache::remember(ReceiptSocialIndexCache::SEASONS, $cacheTtl, function () {
-            return Season::orderByDesc('year')->orderByDesc('start_date')->get();
-        });
-        $countries = Cache::remember(ReceiptSocialIndexCache::COUNTRIES, $cacheTtl, function () {
-            return Country::where('status', 1)->get(['id', 'name', 'type', 'cost'])->groupBy('type');
-        });
+        // Create-receipt modal still needs website radios on first paint.
         $websites = Cache::remember(ReceiptSocialIndexCache::WEBSITES, $cacheTtl, function () {
             return WebsiteSetting::pluck('site_name', 'id');
-        });
-        $financial_accounts = Cache::remember(ReceiptSocialIndexCache::FINANCIAL_ACCOUNTS, $cacheTtl, function () {
-            return FinancialAccount::get(['id', 'account', 'description']);
-        });
-        $receiptSocialProducts = Cache::remember(ReceiptSocialIndexCache::PRODUCTS, $cacheTtl, function () {
-            return ReceiptSocialProduct::select('id', 'name')->orderBy('name')->get();
-        });
-        $zones = Cache::remember(ReceiptSocialIndexCache::ZONES, $cacheTtl, function () {
-            return Zone::all(['id', 'name']);
         });
 
         if ($request->has('cancel_popup')) {
@@ -849,11 +826,17 @@ class ReceiptSocialController extends Controller
         ];
         $statisticsDeferred = Gate::allows('statistics_receipts');
 
+        $seasons = !empty($season_ids)
+            ? Season::whereIn('id', (array) $season_ids)->get()
+            : collect();
+        $receiptSocialProducts = !empty($selectedProducts)
+            ? ReceiptSocialProduct::whereIn('id', (array) $selectedProducts)->get(['id', 'name'])
+            : collect();
+
         $receipts = $receipts->orderBy('quickly', 'desc')->orderBy('quickly_return', 'desc')->orderBy('client_review', 'desc')->orderBy('created_at', 'desc')->paginate(15);
 
         if ($request->has('new_design')) {
             return view('admin.receiptSocials.index_modern', compact(
-                'countries',
                 'statistics',
                 'receipts',
                 'done',
@@ -874,18 +857,14 @@ class ReceiptSocialController extends Controller
                 'client_name',
                 'order_num',
                 'deleted',
-                'financial_accounts',
                 'product_type',
                 'quickly',
                 'playlist_status',
                 'description',
                 'include',
-                'socials',
-                'delivery_mans',
                 'deposit_type',
                 'supplied',
                 'isShopify',
-                'zones',
                 'zone_id',
                 'delivery_man_id',
                 'staff_id',
@@ -893,7 +872,6 @@ class ReceiptSocialController extends Controller
                 'to',
                 'from_date',
                 'to_date',
-                'staffs',
                 'confirm',
                 'financial_account_id',
                 'general_search',
@@ -913,7 +891,6 @@ class ReceiptSocialController extends Controller
         }
 
         return view('admin.receiptSocials.index', compact(
-            'countries',
             'statistics',
             'receipts',
             'done',
@@ -934,18 +911,14 @@ class ReceiptSocialController extends Controller
             'client_name',
             'order_num',
             'deleted',
-            'financial_accounts',
             'product_type',
             'quickly',
             'playlist_status',
             'description',
             'include',
-            'socials',
-            'delivery_mans',
             'deposit_type',
             'supplied',
             'isShopify',
-            'zones',
             'zone_id',
             'delivery_man_id',
             'staff_id',
@@ -953,7 +926,6 @@ class ReceiptSocialController extends Controller
             'to',
             'from_date',
             'to_date',
-            'staffs',
             'confirm',
             'financial_account_id',
             'general_search',
@@ -972,6 +944,116 @@ class ReceiptSocialController extends Controller
         ));
     }
 
+
+    public function filterOptions(Request $request)
+    {
+        abort_if(Gate::denies('receipt_social_access'), Response::HTTP_FORBIDDEN, '403 Forbidden');
+
+        $tab = $request->get('tab', 'basic');
+        $cacheTtl = config('panel.cache_time_medium', 3600);
+
+        if ($tab === 'basic') {
+            $staffs = Cache::remember(ReceiptSocialIndexCache::STAFFS, $cacheTtl, function () {
+                return User::whereIn('user_type', ['staff', 'admin'])->get(['id', 'name', 'user_type']);
+            });
+            $websites = Cache::remember(ReceiptSocialIndexCache::WEBSITES, $cacheTtl, function () {
+                return WebsiteSetting::pluck('site_name', 'id');
+            });
+
+            return response()->json([
+                'websites' => collect($websites)->map(fn ($name, $id) => ['id' => $id, 'name' => $name])->values(),
+                'staffs' => $staffs->map(fn ($staff) => ['id' => $staff->id, 'name' => $staff->name])->values(),
+            ]);
+        }
+
+        if ($tab === 'financial') {
+            $financialAccounts = Cache::remember(ReceiptSocialIndexCache::FINANCIAL_ACCOUNTS, $cacheTtl, function () {
+                return FinancialAccount::get(['id', 'account', 'description']);
+            });
+
+            return response()->json([
+                'financial_accounts' => $financialAccounts->map(fn ($account) => [
+                    'id' => $account->id,
+                    'name' => trim($account->account . ' - ' . $account->description, ' -'),
+                ])->values(),
+            ]);
+        }
+
+        if ($tab === 'dates') {
+            $seasons = Cache::remember(ReceiptSocialIndexCache::SEASONS, $cacheTtl, function () {
+                return Season::orderByDesc('year')->orderByDesc('start_date')->get();
+            });
+
+            return response()->json([
+                'seasons' => $seasons->map(fn ($season) => [
+                    'id' => $season->id,
+                    'name' => $season->display_name . ' (' . $season->start_date . ' - ' . $season->end_date . ')',
+                ])->values(),
+            ]);
+        }
+
+        if ($tab === 'advanced') {
+            $deliveryMans = Cache::remember(ReceiptSocialIndexCache::DELIVERY_MANS, $cacheTtl, function () {
+                return User::whereIn('user_type', ['delivery_man', 'courier'])->get(['id', 'name', 'user_type']);
+            });
+            $countries = Cache::remember(ReceiptSocialIndexCache::COUNTRIES, $cacheTtl, function () {
+                return Country::where('status', 1)->get(['id', 'name', 'type', 'cost'])->groupBy('type');
+            });
+            $zones = Cache::remember(ReceiptSocialIndexCache::ZONES, $cacheTtl, function () {
+                return Zone::all(['id', 'name']);
+            });
+            $socials = Cache::remember(ReceiptSocialIndexCache::SOCIALS, $cacheTtl, function () {
+                return Social::all(['id', 'name']);
+            });
+
+            $countryGroups = [];
+            foreach (['districts' => __('Districts'), 'countries' => __('Countries'), 'metro' => __('Metro')] as $type => $label) {
+                if (!isset($countries[$type])) {
+                    continue;
+                }
+                $countryGroups[] = [
+                    'label' => $label,
+                    'items' => collect($countries[$type])->map(fn ($country) => [
+                        'id' => $country->id,
+                        'name' => $country->name . ' - ' . dashboard_currency($country->cost),
+                    ])->values(),
+                ];
+            }
+
+            return response()->json([
+                'delivery_mans' => $deliveryMans->map(fn ($user) => ['id' => $user->id, 'name' => $user->name])->values(),
+                'country_groups' => $countryGroups,
+                'zones' => $zones->map(fn ($zone) => ['id' => $zone->id, 'name' => $zone->name])->values(),
+                'socials' => $socials->map(fn ($social) => ['id' => $social->id, 'name' => $social->name])->values(),
+            ]);
+        }
+
+        return response()->json(['message' => 'Invalid filter tab'], 422);
+    }
+
+    public function filterProducts(Request $request)
+    {
+        abort_if(Gate::denies('receipt_social_access'), Response::HTTP_FORBIDDEN, '403 Forbidden');
+
+        $term = trim((string) $request->get('q', ''));
+        if (mb_strlen($term) < 3) {
+            return response()->json(['results' => []]);
+        }
+
+        $products = ReceiptSocialProduct::query()
+            ->select('id', 'name')
+            ->where('name', 'like', '%' . $term . '%')
+            ->orderBy('name')
+            ->limit(30)
+            ->get();
+
+        return response()->json([
+            'results' => $products->map(fn ($product) => [
+                'id' => $product->id,
+                'text' => $product->name,
+            ])->values(),
+        ]);
+    }
 
     public function statistics(Request $request)
     {

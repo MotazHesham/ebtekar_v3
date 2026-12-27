@@ -57,6 +57,10 @@
 
             <!-- Tab Content -->
             <div class="tab-content">
+                <div class="filter-tab-loading" id="filterTabLoading" aria-live="polite" aria-hidden="true">
+                    <i class="fas fa-spinner fa-spin"></i>
+                    <span>جاري تحميل الفلاتر...</span>
+                </div>
                 <!-- Basic Tab -->
                 <div class="tab-pane active" id="basic-tab">
                     <div class="filter-grid">
@@ -116,27 +120,23 @@
                         <div class="filter-item">
                             <label>أختر الموقع</label>
                             <select class="form-control @isset($website_setting_id) isset @endisset"
-                                name="website_setting_id" id="website_setting_id">
+                                name="website_setting_id" id="website_setting_id" data-filter-source="websites">
                                 <option value="">أختر الموقع</option>
-                                @foreach ($websites as $id => $entry)
-                                    <option value="{{ $id }}"
-                                        @isset($website_setting_id) @if ($website_setting_id == $id) selected @endif @endisset>
-                                        {{ $entry }}
+                                @isset($website_setting_id)
+                                    <option value="{{ $website_setting_id }}" selected>
+                                        {{ $websites[$website_setting_id] ?? $website_setting_id }}
                                     </option>
-                                @endforeach
+                                @endisset
                             </select>
                         </div>
                         <div class="filter-item">
                             <label>أختر الموظف</label>
                             <select class="form-control @isset($staff_id) isset @endisset"
-                                name="staff_id" id="staff_id">
+                                name="staff_id" id="staff_id" data-filter-source="staffs">
                                 <option value="">أختر الموظف</option>
-                                @foreach ($staffs as $staff)
-                                    <option value="{{ $staff->id }}"
-                                        @isset($staff_id) @if ($staff_id == $staff->id) selected @endif @endisset>
-                                        {{ $staff->name }}
-                                    </option>
-                                @endforeach
+                                @isset($staff_id)
+                                    <option value="{{ $staff_id }}" selected>{{ $staff_id }}</option>
+                                @endisset
                             </select>
                         </div>
                         <div class="filter-item">
@@ -370,15 +370,12 @@
                         <div class="filter-item">
                             <label>{{ __('cruds.receiptSocial.fields.financial_account_id') }}</label>
                             <select class="form-control @isset($financial_account_id) isset @endisset"
-                                name="financial_account_id" id="financial_account_id">
+                                name="financial_account_id" id="financial_account_id" data-filter-source="financial_accounts">
                                 <option value="">{{ __('cruds.receiptSocial.fields.financial_account_id') }}
                                 </option>
-                                @foreach ($financial_accounts as $raw)
-                                    <option value="{{ $raw->id }}"
-                                        @isset($financial_account_id) @if ($financial_account_id == $raw->id) selected @endif @endisset>
-                                        {{ $raw->account }} - {{ $raw->description }}
-                                    </option>
-                                @endforeach
+                                @isset($financial_account_id)
+                                    <option value="{{ $financial_account_id }}" selected>{{ $financial_account_id }}</option>
+                                @endisset
                             </select>
                         </div>
                     </div>
@@ -424,10 +421,10 @@
                             <label>{{ __('cruds.season.title') }}</label>
                             <select class="form-control select2 @isset($season_ids) isset @endisset"
                                 name="season_ids[]" id="season_ids" multiple
+                                data-filter-source="seasons"
                                 data-placeholder="{{ __('cruds.season.title') }}">
                                 @foreach ($seasons ?? [] as $season)
-                                    <option value="{{ $season->id }}"
-                                        @if(isset($season_ids) && in_array($season->id, (array) $season_ids)) selected @endif>
+                                    <option value="{{ $season->id }}" selected>
                                         {{ $season->display_name }} ({{ $season->start_date }} - {{ $season->end_date }})
                                     </option>
                                 @endforeach
@@ -442,74 +439,40 @@
                         <div class="filter-item">
                             <label>{{ __('cruds.receiptSocial.fields.delivery_man_id') }}</label>
                             <select class="form-control @isset($delivery_man_id) isset @endisset"
-                                name="delivery_man_id" id="delivery_man_id">
+                                name="delivery_man_id" id="delivery_man_id" data-filter-source="delivery_mans">
                                 <option value="">{{ __('cruds.receiptSocial.fields.delivery_man_id') }}</option>
-                                @foreach ($delivery_mans as $raw)
-                                    <option value="{{ $raw->id }}"
-                                        @isset($delivery_man_id) @if ($delivery_man_id == $raw->id) selected @endif @endisset>
-                                        {{ $raw->name }}
-                                    </option>
-                                @endforeach
+                                @isset($delivery_man_id)
+                                    <option value="{{ $delivery_man_id }}" selected>{{ $delivery_man_id }}</option>
+                                @endisset
                             </select>
                         </div>
                         <div class="filter-item">
                             <label>{{ __('cruds.receiptSocial.fields.shipping_country_id') }}</label>
-                            <select class="form-control select2" name="country_id" id="country_id">
+                            <select class="form-control select2" name="country_id" id="country_id" data-filter-source="countries">
                                 <option value="">{{ __('cruds.receiptSocial.fields.shipping_country_id') }}
                                 </option>
-                                @if (isset($countries['districts']))
-                                    <optgroup label="{{ __('Districts') }}">
-                                        @foreach ($countries['districts'] as $district)
-                                            <option value={{ $district->id }}
-                                                @if ($district->id == $country_id) selected @endif>
-                                                {{ $district->name }} - {{ dashboard_currency($district->cost) }}
-                                            </option>
-                                        @endforeach
-                                    </optgroup>
-                                @endif
-                                @if (isset($countries['countries']))
-                                    <optgroup label="{{ __('Countries') }}">
-                                        @foreach ($countries['countries'] as $country)
-                                            <option value={{ $country->id }}
-                                                @if ($country->id == $country_id) selected @endif>
-                                                {{ $country->name }} - {{ dashboard_currency($country->cost) }}
-                                            </option>
-                                        @endforeach
-                                    </optgroup>
-                                @endif
-                                @if (isset($countries['metro']))
-                                    <optgroup label="{{ __('Metro') }}">
-                                        @foreach ($countries['metro'] as $raw)
-                                            <option value={{ $raw->id }}
-                                                @if ($raw->id == $country_id) selected @endif>
-                                                {{ $raw->name }} - {{ dashboard_currency($raw->cost) }}</option>
-                                        @endforeach
-                                    </optgroup>
-                                @endif
+                                @isset($country_id)
+                                    <option value="{{ $country_id }}" selected>{{ $country_id }}</option>
+                                @endisset
                             </select>
                         </div>
                         <div class="filter-item"> 
                             <label>Zone</label>
-                            <select class="form-control mb-2 @isset($zone_id) isset @endisset" name="zone_id" id="zone_id">
-                                <option value="">Select Zone</option> 
-                                @foreach($zones as $raw)
-                                    <option value="{{ $raw->id }}" @isset($zone_id) @if ($zone_id == $raw->id) selected @endif @endisset>
-                                        {{ $raw->name }}
-                                    </option>
-                                @endforeach
+                            <select class="form-control mb-2 @isset($zone_id) isset @endisset" name="zone_id" id="zone_id" data-filter-source="zones">
+                                <option value="">Select Zone</option>
+                                @isset($zone_id)
+                                    <option value="{{ $zone_id }}" selected>{{ $zone_id }}</option>
+                                @endisset
                             </select>
                         </div>
                         <div class="filter-item">
                             <label>{{ __('cruds.receiptSocial.fields.socials') }}</label>
                             <select class="form-control @isset($social_id) isset @endisset"
-                                name="social_id" id="social_id">
+                                name="social_id" id="social_id" data-filter-source="socials">
                                 <option value="">{{ __('cruds.receiptSocial.fields.socials') }}</option>
-                                @foreach ($socials as $social)
-                                    <option value="{{ $social->id }}"
-                                        @isset($social_id) @if ($social_id == $social->id) selected @endif @endisset>
-                                        {{ $social->name }}
-                                    </option>
-                                @endforeach
+                                @isset($social_id)
+                                    <option value="{{ $social_id }}" selected>{{ $social_id }}</option>
+                                @endisset
                             </select>
                         </div>
                         <div class="filter-item">
@@ -563,10 +526,10 @@
                         <div class="filter-item">
                             <label>المنتجات</label>
                             <select class="form-control select2 @isset($selectedProducts) isset @endisset" 
-                                name="selectedProducts[]" id="selectedProducts" multiple> 
+                                name="selectedProducts[]" id="selectedProducts" multiple
+                                data-placeholder="اكتب 3 أحرف على الأقل للبحث"> 
                                 @foreach ($receiptSocialProducts as $raw)
-                                    <option value="{{ $raw->id }}"
-                                        @isset($selectedProducts) @if (in_array($raw->id, $selectedProducts)) selected @endif @endisset>
+                                    <option value="{{ $raw->id }}" selected>
                                         {{ $raw->name }}
                                     </option>
                                 @endforeach
@@ -693,6 +656,35 @@
 
     .tab-content {
         padding: 2rem;
+        position: relative;
+        min-height: 140px;
+    }
+
+    .filter-tab-loading {
+        display: none;
+        position: absolute;
+        inset: 0;
+        z-index: 5;
+        background: rgba(255, 255, 255, 0.82);
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 0.6rem;
+        color: #495057;
+        font-weight: 600;
+    }
+
+    .filter-tab-loading.show {
+        display: flex;
+    }
+
+    .filter-tab-loading i {
+        font-size: 1.4rem;
+        color: #667eea;
+    }
+
+    .filter-tab.is-loading {
+        pointer-events: none;
     }
 
     .tab-pane {
@@ -701,6 +693,11 @@
 
     .tab-pane.active {
         display: block;
+    }
+
+    .tab-pane.is-loading {
+        opacity: 0.6;
+        pointer-events: none;
     }
 
     .filter-grid {
@@ -779,6 +776,215 @@
         document.getElementById('sort_receipt_social').submit();
     }
 
+    const receiptSocialFilterTabsLoaded = {};
+    const receiptSocialFilterTabsLoading = {};
+
+    function fillFilterSelect(select, items, selectedValues) {
+        if (!select) {
+            return;
+        }
+
+        const placeholder = select.querySelector('option[value=""]');
+        const placeholderText = placeholder ? placeholder.textContent : '';
+        const isMultiple = select.multiple;
+        const selected = (selectedValues || []).map(String);
+
+        select.innerHTML = '';
+        if (!isMultiple) {
+            const emptyOption = document.createElement('option');
+            emptyOption.value = '';
+            emptyOption.textContent = placeholderText;
+            select.appendChild(emptyOption);
+        }
+
+        (items || []).forEach(function(item) {
+            const option = document.createElement('option');
+            option.value = item.id;
+            option.textContent = item.name;
+            if (selected.includes(String(item.id))) {
+                option.selected = true;
+            }
+            select.appendChild(option);
+        });
+
+        if (window.jQuery && $(select).hasClass('select2')) {
+            if ($(select).hasClass('select2-hidden-accessible')) {
+                $(select).select2('destroy');
+            }
+            $(select).select2({
+                width: '100%',
+                placeholder: select.getAttribute('data-placeholder') || ''
+            });
+        }
+    }
+
+    function fillCountrySelect(select, groups, selectedValue) {
+        if (!select) {
+            return;
+        }
+
+        const placeholder = select.querySelector('option[value=""]');
+        const placeholderText = placeholder ? placeholder.textContent : '';
+        select.innerHTML = '';
+
+        const emptyOption = document.createElement('option');
+        emptyOption.value = '';
+        emptyOption.textContent = placeholderText;
+        select.appendChild(emptyOption);
+
+        (groups || []).forEach(function(group) {
+            const optgroup = document.createElement('optgroup');
+            optgroup.label = group.label;
+            (group.items || []).forEach(function(item) {
+                const option = document.createElement('option');
+                option.value = item.id;
+                option.textContent = item.name;
+                if (String(item.id) === String(selectedValue || '')) {
+                    option.selected = true;
+                }
+                optgroup.appendChild(option);
+            });
+            select.appendChild(optgroup);
+        });
+
+        if (window.jQuery && $(select).hasClass('select2')) {
+            if ($(select).hasClass('select2-hidden-accessible')) {
+                $(select).select2('destroy');
+            }
+            $(select).select2({ width: '100%' });
+        }
+    }
+
+    function selectedValuesFor(select) {
+        if (!select) {
+            return [];
+        }
+        return Array.from(select.selectedOptions).map(option => option.value).filter(Boolean);
+    }
+
+    function applyFilterTabOptions(tab, data) {
+        if (tab === 'basic') {
+            fillFilterSelect(document.getElementById('website_setting_id'), data.websites, selectedValuesFor(document.getElementById('website_setting_id')));
+            fillFilterSelect(document.getElementById('staff_id'), data.staffs, selectedValuesFor(document.getElementById('staff_id')));
+        } else if (tab === 'financial') {
+            fillFilterSelect(document.getElementById('financial_account_id'), data.financial_accounts, selectedValuesFor(document.getElementById('financial_account_id')));
+        } else if (tab === 'dates') {
+            fillFilterSelect(document.getElementById('season_ids'), data.seasons, selectedValuesFor(document.getElementById('season_ids')));
+        } else if (tab === 'advanced') {
+            fillFilterSelect(document.getElementById('delivery_man_id'), data.delivery_mans, selectedValuesFor(document.getElementById('delivery_man_id')));
+            fillCountrySelect(document.getElementById('country_id'), data.country_groups, (selectedValuesFor(document.getElementById('country_id'))[0] || ''));
+            fillFilterSelect(document.getElementById('zone_id'), data.zones, selectedValuesFor(document.getElementById('zone_id')));
+            fillFilterSelect(document.getElementById('social_id'), data.socials, selectedValuesFor(document.getElementById('social_id')));
+            initProductFilterSelect();
+        }
+    }
+
+    function initProductFilterSelect() {
+        const select = document.getElementById('selectedProducts');
+        if (!select || !window.jQuery) {
+            return;
+        }
+
+        if ($(select).hasClass('select2-hidden-accessible')) {
+            $(select).select2('destroy');
+        }
+
+        $(select).select2({
+            width: '100%',
+            placeholder: select.getAttribute('data-placeholder') || 'اكتب 3 أحرف على الأقل للبحث',
+            minimumInputLength: 3,
+            allowClear: true,
+            ajax: {
+                url: '{{ route('admin.receipt-socials.filter-products') }}',
+                dataType: 'json',
+                delay: 250,
+                data: function(params) {
+                    return { q: params.term };
+                },
+                processResults: function(data) {
+                    return { results: data.results || [] };
+                }
+            },
+            language: {
+                inputTooShort: function() {
+                    return 'اكتب 3 أحرف على الأقل';
+                },
+                searching: function() {
+                    return 'جاري البحث...';
+                },
+                noResults: function() {
+                    return 'لا توجد نتائج';
+                }
+            }
+        });
+    }
+
+    function setFilterTabLoading(tab, isLoading) {
+        const overlay = document.getElementById('filterTabLoading');
+        const tabButton = document.querySelector('.filter-tab[data-tab="' + tab + '"]');
+        const pane = document.getElementById(tab + '-tab');
+
+        if (overlay) {
+            overlay.classList.toggle('show', isLoading);
+            overlay.setAttribute('aria-hidden', isLoading ? 'false' : 'true');
+        }
+        if (tabButton) {
+            tabButton.classList.toggle('is-loading', isLoading);
+            const icon = tabButton.querySelector('i');
+            if (icon) {
+                icon.classList.toggle('fa-spinner', isLoading);
+                icon.classList.toggle('fa-spin', isLoading);
+                if (!isLoading) {
+                    const originalIcons = {
+                        basic: 'fa-info-circle',
+                        status: 'fa-tasks',
+                        financial: 'fa-money-bill-wave',
+                        dates: 'fa-calendar-alt',
+                        advanced: 'fa-cogs'
+                    };
+                    icon.className = 'fas ' + (originalIcons[tab] || 'fa-circle') + ' me-2';
+                } else {
+                    icon.className = 'fas fa-spinner fa-spin me-2';
+                }
+            }
+        }
+        if (pane) {
+            pane.classList.toggle('is-loading', isLoading);
+        }
+    }
+
+    function loadFilterTabOptions(tab) {
+        if (!tab || tab === 'status' || receiptSocialFilterTabsLoaded[tab]) {
+            setFilterTabLoading(tab, false);
+            return;
+        }
+
+        if (receiptSocialFilterTabsLoading[tab]) {
+            setFilterTabLoading(tab, true);
+            return;
+        }
+
+        receiptSocialFilterTabsLoading[tab] = true;
+        setFilterTabLoading(tab, true);
+
+        $.ajax({
+            url: '{{ route('admin.receipt-socials.filter-options') }}',
+            type: 'GET',
+            data: { tab: tab },
+            success: function(data) {
+                applyFilterTabOptions(tab, data);
+                receiptSocialFilterTabsLoaded[tab] = true;
+            },
+            error: function() {
+                receiptSocialFilterTabsLoaded[tab] = false;
+            },
+            complete: function() {
+                receiptSocialFilterTabsLoading[tab] = false;
+                setFilterTabLoading(tab, false);
+            }
+        });
+    }
+
     // Tab functionality
     document.addEventListener('DOMContentLoaded', function() {
         const tabs = document.querySelectorAll('.filter-tab');
@@ -795,8 +1001,13 @@
                 // Add active class to clicked tab and corresponding pane
                 this.classList.add('active');
                 document.getElementById(targetTab + '-tab').classList.add('active');
+                setFilterTabLoading(targetTab, targetTab !== 'status' && !receiptSocialFilterTabsLoaded[targetTab]);
+                loadFilterTabOptions(targetTab);
             });
         });
+
+        loadFilterTabOptions('basic');
+        initProductFilterSelect();
 
         // Initialize Bootstrap components properly
         if (typeof bootstrap !== 'undefined') {
