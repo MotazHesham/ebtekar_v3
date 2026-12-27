@@ -28,10 +28,10 @@
         "spatie/laravel-medialibrary": "^10.7",
         "spatie/laravel-sitemap": "^7.3",
         "stevebauman/location": "^6.6",
-        "yajra/laravel-datatables-oracle": "^10.3"
+        "yajra/laravel-datatables-oracle": "^10.3",
+        "barryvdh/laravel-debugbar": "^3.8"
     },
     "require-dev": {
-        "barryvdh/laravel-debugbar": "^3.8",
         "fakerphp/faker": "^1.9.1",
         "laravel/pint": "^1.0",
         "laravel/sail": "^1.18",
